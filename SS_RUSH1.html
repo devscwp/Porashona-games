@@ -71,19 +71,33 @@ td,th{padding:5px 6px;border-bottom:1px solid #fff2;text-align:left}
 .item{display:flex;gap:8px;justify-content:space-between;align-items:center;border-bottom:1px solid #fff2;padding:6px 0}
 .item span{min-width:0;overflow-wrap:anywhere}
 .item button{font-size:.8rem;padding:4px 9px}
-@media (prefers-reduced-motion:reduce){.logo{animation:none}#flash.on{animation:none}#toast.on{animation-duration:.01s;animation:none;opacity:0}}
+#hp{font-size:1.15rem;letter-spacing:2px;color:var(--coral);margin-top:6px;display:inline-block}
+#hp.lost{animation:shake .5s}
+@keyframes shake{20%,60%{transform:translateX(-7px) scale(1.25)}40%,80%{transform:translateX(7px)}}
+#coins.bump{animation:bump .25s}
+@keyframes bump{50%{transform:scale(1.22);background:var(--sun);color:var(--ink)}}
+#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#warp{position:absolute;inset:-50%;pointer-events:none;opacity:0;background:repeating-conic-gradient(from 0deg,#7c3aed 0 9deg,#22d3ee 9deg 14deg,#14213d 14deg 24deg)}
+#warp::after{content:'';position:absolute;inset:0;background:radial-gradient(circle,#fff 0,#fff0 22%,#14213d 60%)}
+.pop{position:absolute;pointer-events:none;font-weight:800;font-size:1.4rem;color:var(--sun);-webkit-text-stroke:4px var(--ink);paint-order:stroke fill;animation:rise .8s ease-out forwards}
+@keyframes rise{to{transform:translateY(-70px);opacity:0}}
+#banner{position:absolute;left:0;right:0;top:19%;padding:4px 10px;text-align:center;font-size:1.25rem;font-weight:800;color:#fff;background:linear-gradient(90deg,#0000,#b91c1ce6 20% 80%,#0000);pointer-events:none;opacity:0}
+#banner.on{animation:banner 2.2s ease-out}
+@keyframes banner{0%{opacity:0;transform:translateX(-100%)}15%,80%{opacity:1;transform:none}100%{opacity:0;transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){#warp{background:#14213d}#banner.on{animation-duration:2.2s;animation-name:none;opacity:1}.pop,#hp.lost,#coins.bump{animation:none}.pop{display:none}.logo{animation:none}#flash.on{animation:none}#toast.on{animation-duration:.01s;animation:none;opacity:0}}
 </style>
 <div id="stage">
   <canvas id="gl"></canvas>
+  <canvas id="fx"></canvas>
   <div id="hud" class="layer" hidden>
     <div class="top">
-      <div><div class="chip" id="score">0</div><div id="pw"></div></div>
+      <div><div class="chip" id="score">0</div><br><div class="chip" id="hp" aria-label="Health">❤❤❤</div><div id="pw"></div></div>
       <div class="col" style="align-items:flex-end"><div class="row"><span class="chip" id="coins">0</span><button id="pauseBtn" aria-label="Pause">II</button></div><span class="chip" id="dist">0 m</span><span class="chip" id="wname" style="font-size:.8rem"></span></div>
     </div>
     <div id="boss" hidden><div class="chip"><span id="bossName"></span> <span id="hearts" style="color:var(--coral)"></span></div><div class="timer"><i id="bossHp" style="background:var(--coral)"></i></div></div>
     <button id="throwBtn" aria-label="Throw a book">📘 3</button>
   </div>
-  <div id="flash"></div>
+  <div id="flash"></div><div id="banner"></div><div id="warp"></div>
   <div id="sayBoy" class="say" hidden></div><div id="saySir" class="say sir" hidden></div>
   <div id="toast" role="status"></div>
   <div id="count" class="layer" hidden></div>
@@ -95,6 +109,14 @@ td,th{padding:5px 6px;border-bottom:1px solid #fff2;text-align:left}
 'use strict';
 const $=id=>document.getElementById(id);
 if(!window.THREE){$('menu').textContent='3D engine could not load. Check your internet and reload. / ইন্টারনেট চেক করে আবার লোড করুন।';throw new Error('three.js missing');}
+
+/* ---------- curved horizon (the endless-runner look) ---------- */
+const CURVE={value:new THREE.Vector2(0,.0013)};
+THREE.ShaderChunk.common='uniform vec2 uCurve;\n'+THREE.ShaderChunk.common;
+THREE.ShaderChunk.project_vertex=THREE.ShaderChunk.project_vertex.replace('gl_Position = projectionMatrix * mvPosition;',
+  'float bendD = max(0.0, -mvPosition.z - 14.0);\nmvPosition.xy += vec2(uCurve.x, -uCurve.y) * bendD * bendD;\ngl_Position = projectionMatrix * mvPosition;');
+THREE.Material.prototype.onBeforeCompile=function(sh){sh.uniforms.uCurve=CURVE;};
+const CALM=matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /* ---------- save data ---------- */
 const KEY='ssrush.v1';
@@ -108,14 +130,13 @@ const L=(bn,en,sep=' • ')=>S.lang==='bn'?(bn||en):S.lang==='en'?(en||bn):(bn&&
 const two=(bn,en)=>L(bn,en,'\n');
 
 /* ---------- question bank: subject, bn, en, bn options, en options (null = same), correct, bn why, en why ---------- */
-const SUB={phy:['পদার্থবিজ্ঞান','Physics'],che:['রসায়ন','Chemistry'],math:['গণিত','Math'],bio:['জীববিজ্ঞান','Biology']};
+const SUB={phy:['পদার্থবিজ্ঞান','Physics'],che:['রসায়ন','Chemistry'],math:['গণিত','Math'],bio:['জীববিজ্ঞান','Biology'],fact:['মজার তথ্য','Fun Facts']};
 const BANK=[
 ['phy','চাঁদে তোমার কোনটি কমে যাবে?','What becomes smaller when you stand on the Moon?',['ভর','ওজন','পরমাণুর সংখ্যা','আয়তন'],['Mass','Weight','Number of atoms','Volume'],1,'ভর একই থাকে, কিন্তু চাঁদের অভিকর্ষ পৃথিবীর প্রায় ছয় ভাগের এক ভাগ।','Mass stays the same. The Moon’s gravity is about one sixth of Earth’s.'],
 ['phy','বিদ্যুৎ চমকানোর পরে বজ্রের শব্দ শোনা যায় কেন?','Why do you hear thunder after you see lightning?',['শব্দ আলোর চেয়ে ধীর','আলো পরে তৈরি হয়','কান ধীরে কাজ করে','মেঘ শব্দ আটকে রাখে'],['Sound is slower than light','Light is made later','Ears are lazy','Clouds hold the sound'],0,'বাতাসে শব্দ প্রায় ৩৪০ মি/সে, আলো প্রায় ৩ লক্ষ কিমি/সে।','Sound travels about 340 m/s in air, light about 300,000 km/s.'],
 ['phy','বাস হঠাৎ থামলে যাত্রী সামনে ঝুঁকে পড়ে কেন?','Why do passengers lurch forward when a bus stops suddenly?',['জড়তা','অভিকর্ষ','চুম্বকত্ব','প্লবতা'],['Inertia','Gravity','Magnetism','Buoyancy'],0,'নিউটনের প্রথম সূত্র: গতিশীল বস্তু গতিশীল থাকতে চায়।','Newton’s first law: a moving body tends to keep moving.'],
 ['phy','বলের SI একক কী?','What is the SI unit of force?',['জুল','ওয়াট','নিউটন','প্যাসকেল'],['Joule','Watt','Newton','Pascal'],2,'F = ma, একক নিউটন (N)।','F = ma, measured in newtons (N).'],
 ['phy','শব্দ কোথায় চলতে পারে না?','Where can sound NOT travel?',['পানি','লোহা','বাতাস','শূন্যস্থান'],['Water','Iron','Air','Vacuum'],3,'শব্দ চলতে মাধ্যম লাগে।','Sound needs a medium to travel through.'],
-['phy','তুমি ১০০ মিটার ২০ সেকেন্ডে দৌড়ালে। গড় দ্রুতি কত?','You run 100 m in 20 s. What is your average speed?',['2 m/s','5 m/s','20 m/s','80 m/s'],null,1,'দ্রুতি = দূরত্ব ÷ সময় = ৫ মি/সে।','Speed = distance ÷ time = 5 m/s.'],
 ['phy','রংধনু তৈরির প্রধান কারণ কী?','What mainly creates a rainbow?',['পানির ফোঁটায় আলোর প্রতিসরণ, বিচ্ছুরণ ও প্রতিফলন','মেঘের রং','বাতাসের গতি','চাঁদের আলো'],['Light bending, splitting and reflecting in drops','The colour of clouds','Wind speed','Moonlight'],0,'ফোঁটার ভেতরে সাদা আলো সাত রঙে ভাগ হয়।','Drops split white light into its colours and send it back to you.'],
 ['phy','সার্কিটে রোধ একই রেখে ভোল্টেজ দ্বিগুণ করলে প্রবাহ কী হবে?','Same resistance, double the voltage. What happens to current?',['অর্ধেক','একই','দ্বিগুণ','চারগুণ'],['Halves','Same','Doubles','Four times'],2,'ওহমের সূত্র I = V/R।','Ohm’s law: I = V/R.'],
 ['phy','বরফ পানিতে ভাসে কেন?','Why does ice float on water?',['বরফের ঘনত্ব কম','বরফ ঠান্ডা','বরফ শক্ত','বরফে লবণ আছে'],['Ice is less dense','Ice is cold','Ice is solid','Ice contains salt'],0,'জমলে পানি প্রসারিত হয়, তাই ঘনত্ব কমে।','Water expands as it freezes, so ice is less dense.'],
@@ -130,16 +151,6 @@ const BANK=[
 ['che','পরমাণুর কোন কণার আধান ঋণাত্মক?','Which particle in an atom has a negative charge?',['প্রোটন','নিউট্রন','ইলেকট্রন','নিউক্লিয়াস'],['Proton','Neutron','Electron','Nucleus'],2,'ইলেকট্রন ঋণাত্মক।','Electrons are negative.'],
 ['che','লোহায় মরিচা পড়তে কী দরকার?','What does iron need in order to rust?',['অক্সিজেন ও পানি','শুধু আলো','শুধু নাইট্রোজেন','হিলিয়াম'],['Oxygen and water','Only light','Only nitrogen','Helium'],0,'মরিচা হলো আর্দ্র আয়রন অক্সাইড।','Rust is hydrated iron oxide.'],
 ['che','কোমল পানীয়ের বোতল খুললে যে বুদবুদ ওঠে তা কোন গ্যাস?','Which gas makes the bubbles in a soft drink?',['অক্সিজেন','কার্বন ডাই-অক্সাইড','মিথেন','নিয়ন'],['Oxygen','Carbon dioxide','Methane','Neon'],1,'চাপে দ্রবীভূত CO₂ বের হয়ে আসে।','Dissolved CO₂ escapes when the pressure drops.'],
-['math','৭ × ৮ − ৬ = ?','7 × 8 − 6 = ?',['48','50','56','62'],null,1,'আগে গুণ: ৫৬ − ৬ = ৫০।','Multiply first: 56 − 6 = 50.'],
-['math','ত্রিভুজের তিন কোণের যোগফল কত?','What do the angles of a flat triangle add up to?',['90°','180°','270°','360°'],null,1,'সমতলে সবসময় ১৮০°।','Always 180° on a flat surface.'],
-['math','সবচেয়ে ছোট মৌলিক সংখ্যা কোনটি?','What is the smallest prime number?',['0','1','2','3'],null,2,'২ একমাত্র জোড় মৌলিক সংখ্যা।','2 is also the only even prime.'],
-['math','১ থেকে ১০০ পর্যন্ত যোগফল কত?','What is the sum of 1 to 100?',['5000','5050','5500','10100'],null,1,'n(n+1)/2 = ১০০×১০১/২।','n(n+1)/2 = 100×101/2.'],
-['math','৮০ টাকার ২৫% কত?','What is 25% of 80 taka?',['15','20','25','40'],null,1,'২৫% মানে চার ভাগের এক ভাগ।','25% is one quarter.'],
-['math','x + 9 = 21 হলে x = ?','If x + 9 = 21, then x = ?',['11','12','13','30'],null,1,'২১ − ৯ = ১২।','21 − 9 = 12.'],
-['math','পরের সংখ্যা কত? 1, 1, 2, 3, 5, 8, ?','What comes next? 1, 1, 2, 3, 5, 8, ?',['11','12','13','16'],null,2,'ফিবোনাচ্চি: আগের দুটির যোগ।','Fibonacci: add the previous two.'],
-['math','ভুজ ৩ ও ৪ হলে সমকোণী ত্রিভুজের অতিভুজ কত?','A right triangle has legs 3 and 4. How long is the hypotenuse?',['5','6','7','12'],null,0,'√(৯+১৬) = ৫।','√(9+16) = 5.'],
-['math','দুটি মুদ্রা ছুড়লে দুটিতেই হেড পড়ার সম্ভাবনা?','Toss two fair coins. Chance of two heads?',['1/2','1/3','1/4','3/4'],null,2,'HH, HT, TH, TT: চারটির একটি।','HH, HT, TH, TT: one out of four.'],
-['math','২ এর ঘাত ১০ কত?','What is 2 to the power 10?',['20','100','512','1024'],null,3,'২¹⁰ = ১০২৪।','2¹⁰ = 1024.'],
 ['bio','কোষের শক্তিঘর কোনটি?','Which is the powerhouse of the cell?',['নিউক্লিয়াস','মাইটোকন্ড্রিয়া','রাইবোজোম','কোষপ্রাচীর'],['Nucleus','Mitochondria','Ribosome','Cell wall'],1,'এখানে খাদ্য থেকে ATP তৈরি হয়।','Most of the cell’s ATP is made there.'],
 ['bio','গাছ খাদ্য তৈরির সময় কোন গ্যাস ছাড়ে?','Which gas do plants release during photosynthesis?',['অক্সিজেন','নাইট্রোজেন','কার্বন ডাই-অক্সাইড','হাইড্রোজেন'],['Oxygen','Nitrogen','Carbon dioxide','Hydrogen'],0,'CO₂ ও পানি থেকে গ্লুকোজ হয়, অক্সিজেন বের হয়।','CO₂ and water become glucose, and oxygen is released.'],
 ['bio','প্রাপ্তবয়স্ক মানুষের দেহে সাধারণত কয়টি হাড়?','How many bones does an adult human usually have?',['106','206','306','406'],null,1,'শিশুদের বেশি থাকে, পরে কিছু জোড়া লাগে।','Babies have more; some fuse as they grow.'],
@@ -149,7 +160,45 @@ const BANK=[
 ['bio','DNA প্রধানত কোষের কোথায় থাকে?','Where is most of a cell’s DNA?',['নিউক্লিয়াসে','কোষঝিল্লিতে','সাইটোপ্লাজমে','কোষপ্রাচীরে'],['In the nucleus','In the membrane','In the cytoplasm','In the cell wall'],0,'সামান্য DNA মাইটোকন্ড্রিয়াতেও থাকে।','A little is also in mitochondria.'],
 ['bio','সূর্যের আলোয় ত্বকে কোন ভিটামিন তৈরি হয়?','Which vitamin does skin make in sunlight?',['ভিটামিন A','ভিটামিন B','ভিটামিন C','ভিটামিন D'],['Vitamin A','Vitamin B','Vitamin C','Vitamin D'],3,'UV-B রশ্মি ভিটামিন D তৈরিতে সাহায্য করে।','UV-B light drives vitamin D production.'],
 ['bio','অক্টোপাসের হৃৎপিণ্ড কয়টি?','How many hearts does an octopus have?',['1','2','3','8'],null,2,'দুটি ফুলকায় রক্ত পাঠায়, একটি সারা দেহে।','Two pump to the gills, one to the body.'],
-['bio','ইনসুলিন কোথায় তৈরি হয়?','Where is insulin made?',['অগ্ন্যাশয়','বৃক্ক','হৃৎপিণ্ড','পাকস্থলী'],['Pancreas','Kidney','Heart','Stomach'],0,'অগ্ন্যাশয়ের বিটা কোষে।','By beta cells in the pancreas.']
+['bio','ইনসুলিন কোথায় তৈরি হয়?','Where is insulin made?',['অগ্ন্যাশয়','বৃক্ক','হৃৎপিণ্ড','পাকস্থলী'],['Pancreas','Kidney','Heart','Stomach'],0,'অগ্ন্যাশয়ের বিটা কোষে।','By beta cells in the pancreas.'],
+/* ---- fun facts: last number is difficulty (1 easy, 2 medium, 3 hard) ---- */
+['fact','কোন প্রাণী দাঁড়িয়ে দাঁড়িয়েও ঘুমাতে পারে?','Which animal can sleep standing up?',['ঘোড়া','বিড়াল','ব্যাঙ','খরগোশ'],['Horse','Cat','Frog','Rabbit'],0,'ঘোড়ার পায়ের বিশেষ গঠন হাঁটু আটকে রাখে।','Horses can lock their leg joints and doze upright.',1],
+['fact','পৃথিবীর সবচেয়ে বড় প্রাণী কোনটি?','What is the largest animal on Earth?',['হাতি','নীল তিমি','জিরাফ','হাঙর'],['Elephant','Blue whale','Giraffe','Shark'],1,'নীল তিমি প্রায় ৩০ মিটার পর্যন্ত লম্বা হতে পারে।','A blue whale can reach about 30 metres.',1],
+['fact','বাংলাদেশের জাতীয় ফল কোনটি?','What is the national fruit of Bangladesh?',['আম','কাঁঠাল','লিচু','পেয়ারা'],['Mango','Jackfruit','Lychee','Guava'],1,'কাঁঠাল গাছে ফলা সবচেয়ে বড় ফলগুলোর একটি।','Jackfruit is the largest fruit that grows on a tree.',1],
+['fact','কোন পাখি উড়তে পারে না কিন্তু দারুণ সাঁতার কাটে?','Which bird cannot fly but is a great swimmer?',['পেঙ্গুইন','কাক','টিয়া','ঈগল'],['Penguin','Crow','Parrot','Eagle'],0,'পেঙ্গুইনের ডানা বৈঠার মতো কাজ করে।','A penguin’s wings work like flippers.',1],
+['fact','কোন গ্রহকে লাল গ্রহ বলা হয়?','Which planet is called the Red Planet?',['শুক্র','মঙ্গল','বৃহস্পতি','শনি'],['Venus','Mars','Jupiter','Saturn'],1,'মাটিতে থাকা আয়রন অক্সাইডের জন্য মঙ্গল লাল দেখায়।','Iron oxide in the soil makes Mars look red.',1],
+['fact','প্রজাপতি কী দিয়ে স্বাদ নেয়?','What does a butterfly taste with?',['পা','ডানা','চোখ','লেজ'],['Its feet','Its wings','Its eyes','Its tail'],0,'পায়ের সংবেদী কোষ দিয়ে পাতা চেখে দেখে।','Sensors on its feet let it taste the leaf it lands on.',1],
+['fact','কোন প্রাণীর গলা সবচেয়ে লম্বা?','Which animal has the longest neck?',['উট','জিরাফ','উটপাখি','রাজহাঁস'],['Camel','Giraffe','Ostrich','Swan'],1,'তবু জিরাফের ঘাড়ে মানুষের মতোই সাতটি হাড়।','Yet it has seven neck bones, the same as you.',1],
+['fact','মৌমাছি কী বানায়?','What do honey bees make?',['রেশম','মধু','রাবার','লবণ'],['Silk','Honey','Rubber','Salt'],1,'ফুলের রস থেকে মধু তৈরি হয়।','They turn flower nectar into honey.',1],
+['fact','কোন প্রাণী রং বদলানোর জন্য বিখ্যাত?','Which animal is famous for changing colour?',['গিরগিটি','কুমির','কচ্ছপ','সজারু'],['Chameleon','Crocodile','Tortoise','Porcupine'],0,'মেজাজ ও তাপমাত্রা অনুযায়ী রং বদলায়।','It changes colour with mood and temperature.',1],
+['fact','বিশ্বের সবচেয়ে বড় ম্যানগ্রোভ বন কোনটি?','What is the largest mangrove forest in the world?',['আমাজন','সুন্দরবন','ব্ল্যাক ফরেস্ট','কঙ্গো'],['Amazon','Sundarbans','Black Forest','Congo'],1,'সুন্দরবন বাংলাদেশ ও ভারত জুড়ে ছড়িয়ে আছে।','The Sundarbans spread across Bangladesh and India.',1],
+['fact','উটের কুঁজে প্রধানত কী জমা থাকে?','What is mainly stored in a camel’s hump?',['পানি','চর্বি','বাতাস','দুধ'],['Water','Fat','Air','Milk'],1,'চর্বি খাবার না পেলে শক্তি দেয়।','The fat is an energy store for hungry days.',1],
+['fact','কোন স্তন্যপায়ী প্রাণী সত্যিই উড়তে পারে?','Which mammal can truly fly?',['কাঠবিড়ালি','বাদুড়','ডলফিন','ক্যাঙ্গারু'],['Squirrel','Bat','Dolphin','Kangaroo'],1,'উড়ন্ত কাঠবিড়ালি শুধু ভেসে নামে, বাদুড় ডানা ঝাপটায়।','Flying squirrels only glide. Bats flap.',1],
+['fact','অক্টোপাসের রক্তের রং কী?','What colour is octopus blood?',['লাল','নীল','সবুজ','সাদা'],['Red','Blue','Green','White'],1,'তামাযুক্ত হিমোসায়ানিনের জন্য নীল।','Copper-based haemocyanin makes it blue.',2],
+['fact','কোন গ্রহে একটি দিন তার এক বছরের চেয়েও লম্বা?','On which planet is one day longer than one year?',['বুধ','শুক্র','মঙ্গল','নেপচুন'],['Mercury','Venus','Mars','Neptune'],1,'শুক্রের এক পাক ঘুরতে ২৪৩ দিন, সূর্য ঘুরতে ২২৫ দিন।','Venus spins once in 243 days but orbits in 225.',2],
+['fact','কোন প্রাণীর আঙুলের ছাপ মানুষের ছাপের মতো?','Which animal has fingerprints very like ours?',['কোয়ালা','ঘোড়া','পেঁচা','ডলফিন'],['Koala','Horse','Owl','Dolphin'],0,'কোয়ালার ছাপ বিশেষজ্ঞকেও ধাঁধায় ফেলতে পারে।','Koala prints can puzzle even experts.',2],
+['fact','সৌরজগতের সবচেয়ে উঁচু আগ্নেয়গিরি কোথায়?','Where is the tallest volcano in the Solar System?',['পৃথিবী','মঙ্গল','চাঁদ','শুক্র'],['Earth','Mars','Moon','Venus'],1,'অলিম্পাস মন্স এভারেস্টের দ্বিগুণেরও বেশি উঁচু।','Olympus Mons is more than twice as high as Everest.',2],
+['fact','হামিংবার্ড আর কোন কাজটি করতে পারে?','What special trick can a hummingbird do?',['পেছন দিকে উড়তে','পানির নিচে ঘুমাতে','রং বদলাতে','আগুনে হাঁটতে'],['Fly backwards','Sleep underwater','Change colour','Walk on fire'],0,'ডানা ঘুরিয়ে সামনে-পেছনে দুদিকেই ভর তৈরি করে।','Its wings rotate, so it can push in either direction.',2],
+['fact','উটপাখির কোনটি তার মস্তিষ্কের চেয়ে বড়?','Which part of an ostrich is bigger than its brain?',['চোখ','ঠোঁট','নখ','জিভ'],['Its eye','Its beak','Its claw','Its tongue'],0,'স্থলচর প্রাণীদের মধ্যে ওর চোখ সবচেয়ে বড়।','It has the largest eyes of any land animal.',2],
+['fact','কোন খাবার সঠিকভাবে রাখলে হাজার বছরেও নষ্ট হয় না?','Which food can stay good for thousands of years if sealed?',['মধু','দুধ','রুটি','কলা'],['Honey','Milk','Bread','Banana'],0,'পানি খুব কম আর অম্লীয় বলে জীবাণু বাঁচে না।','Very little water and high acidity stop microbes.',2],
+['fact','উদ্ভিদবিজ্ঞানে কোনটি বেরি?','To a botanist, which of these is a berry?',['স্ট্রবেরি','কলা','রাস্পবেরি','আনারস'],['Strawberry','Banana','Raspberry','Pineapple'],1,'একটি ফুলের এক গর্ভাশয় থেকে হয় বলে কলা বেরি।','A banana grows from one ovary of one flower.',2],
+['fact','কোন প্রাণী ঘনক আকৃতির মল ত্যাগ করে?','Which animal produces cube-shaped poo?',['ওমব্যাট','পান্ডা','শূকর','হরিণ'],['Wombat','Panda','Pig','Deer'],0,'ওর অন্ত্রের দেয়াল অসমভাবে সংকুচিত হয়।','Uneven stretching in its gut shapes the cubes.',2],
+['fact','সি অটার ঘুমানোর সময় ভেসে না যেতে কী করে?','How do sea otters avoid drifting apart while asleep?',['হাত ধরে রাখে','ডুবে থাকে','গান গায়','তীরে ওঠে'],['Hold paws','Stay submerged','Sing','Climb ashore'],0,'কখনো সামুদ্রিক শৈবালেও নিজেকে জড়িয়ে নেয়।','They also wrap themselves in kelp.',2],
+['fact','গ্রীষ্মে আইফেল টাওয়ারের উচ্চতার কী হয়?','What happens to the Eiffel Tower’s height in summer?',['বাড়ে','কমে','একই থাকে','অর্ধেক হয়'],['It grows','It shrinks','No change','It halves'],0,'তাপে লোহা প্রসারিত হয়, প্রায় ১৫ সেমি পর্যন্ত।','Heated iron expands, by up to about 15 cm.',2],
+['fact','বিশ্বের সবচেয়ে দ্রুতগামী স্থলচর প্রাণী কোনটি?','What is the fastest land animal?',['সিংহ','চিতা','ঘোড়া','হরিণ'],['Lion','Cheetah','Horse','Deer'],1,'ছোট দৌড়ে ঘণ্টায় প্রায় ১০০ কিমি।','About 100 km/h in a short sprint.',1],
+['fact','একটি ছোট জেলিফিশকে "অমর" বলা হয় কেন?','Why is one tiny jellyfish called "immortal"?',['আবার শিশু অবস্থায় ফিরতে পারে','কখনো খায় না','পাথরের মতো শক্ত','আগুনে পোড়ে না'],['It can revert to its young stage','It never eats','It is hard as rock','It cannot burn'],0,'Turritopsis dohrnii চাপে পড়লে পলিপ অবস্থায় ফিরে যায়।','Turritopsis dohrnii can turn back into a polyp.',3],
+['fact','কোন প্রাণী প্রায় মহাশূন্যেও বেঁচে থাকতে পেরেছে?','Which tiny animal has survived exposure to open space?',['টার্ডিগ্রেড','পিঁপড়া','মশা','কেঁচো'],['Tardigrade','Ant','Mosquito','Earthworm'],0,'শুকিয়ে সুপ্ত অবস্থায় গিয়ে ওরা টিকে যায়।','They dry out into a dormant state and endure.',3],
+['fact','নিউট্রন তারার এক চা-চামচ পদার্থের ভর আনুমানিক কেমন?','Roughly how heavy is a teaspoon of neutron star?',['একটি বইয়ের মতো','একটি গাড়ির মতো','শত শত কোটি টন','পালকের মতো'],['Like a book','Like a car','Billions of tonnes','Like a feather'],2,'ওখানে পদার্থ অবিশ্বাস্য রকম ঠাসা।','The matter there is unbelievably dense.',3],
+['fact','কোন উদ্ভিদ একদিনে প্রায় ৯০ সেমি পর্যন্ত বাড়তে পারে?','Which plant can grow up to about 90 cm in a single day?',['বাঁশ','বটগাছ','খেজুর','তাল'],['Bamboo','Banyan','Date palm','Palmyra'],0,'কিছু বাঁশ পৃথিবীর দ্রুততম বর্ধনশীল উদ্ভিদ।','Some bamboos are the fastest growing plants known.',3],
+['fact','কোন প্রাণীর তিনটি হৃৎপিণ্ড এবং বেশিরভাগ নিউরন বাহুতে?','Which animal keeps most of its neurons in its arms?',['অক্টোপাস','তারামাছ','কাঁকড়া','হাঙর'],['Octopus','Starfish','Crab','Shark'],0,'প্রতিটি বাহু অনেকটা নিজে নিজেই সিদ্ধান্ত নিতে পারে।','Each arm can act partly on its own.',3],
+['fact','কোন সামুদ্রিক প্রাণী প্রায় ৪০০ বছর বাঁচতে পারে?','Which sea animal may live for around 400 years?',['গ্রিনল্যান্ড হাঙর','ডলফিন','সিল','টুনা'],['Greenland shark','Dolphin','Seal','Tuna'],0,'ঠান্ডা পানিতে খুব ধীরে বড় হয়।','It grows very slowly in icy water.',3],
+['fact','শনি গ্রহের গড় ঘনত্ব কেমন?','How dense is Saturn on average?',['পানির চেয়ে কম','লোহার সমান','পাথরের সমান','সিসার চেয়ে বেশি'],['Less than water','Same as iron','Same as rock','More than lead'],0,'যথেষ্ট বড় চৌবাচ্চা পেলে শনি ভাসত!','In a big enough bathtub, Saturn would float!',3],
+['fact','কোন স্তন্যপায়ী ডিম পাড়ে?','Which of these mammals lays eggs?',['প্লাটিপাস','তিমি','বাদুড়','ক্যাঙ্গারু'],['Platypus','Whale','Bat','Kangaroo'],0,'প্লাটিপাস ও একিডনা ডিম পাড়া স্তন্যপায়ী।','Platypuses and echidnas are egg-laying mammals.',2],
+['fact','ক্লিওপেট্রা কোনটির কাছাকাছি সময়ে বেঁচে ছিলেন?','Cleopatra lived closer in time to which event?',['চাঁদে মানুষ নামা','গিজার বড় পিরামিড নির্মাণ','ডাইনোসর যুগ','বরফ যুগের শুরু'],['The Moon landing','Building the Great Pyramid','The dinosaurs','The first Ice Age'],0,'পিরামিড তাঁর প্রায় ২৫০০ বছর আগে, চাঁদে নামা প্রায় ২০০০ বছর পরে।','The pyramid was about 2,500 years before her; Apollo about 2,000 after.',3],
+['phy','আলো সূর্য থেকে পৃথিবীতে আসতে আনুমানিক কত সময় নেয়?','About how long does sunlight take to reach Earth?',['৮ সেকেন্ড','৮ মিনিট','৮ ঘণ্টা','৮ দিন'],['8 seconds','8 minutes','8 hours','8 days'],1,'তুমি সূর্যের প্রায় ৮ মিনিট আগের চেহারা দেখো।','You see the Sun as it was about 8 minutes ago.',2],
+['bio','মানবদেহের সবচেয়ে ছোট হাড় কোথায়?','Where is the smallest bone in your body?',['কানে','নাকে','আঙুলে','পায়ে'],['In the ear','In the nose','In a finger','In the foot'],0,'মধ্যকর্ণের স্টেপিস হাড়।','It is the stapes in the middle ear.',2],
+['che','ঘরের তাপমাত্রায় কোন ধাতু তরল থাকে?','Which metal is liquid at room temperature?',['পারদ','তামা','রুপা','টিন'],['Mercury','Copper','Silver','Tin'],0,'পারদ −৩৯°C-এ জমে।','Mercury only freezes at −39°C.',2],
+['che','কোন গ্যাস শ্বাসে নিলে কণ্ঠস্বর চিকন শোনায়?','Which gas makes your voice sound squeaky?',['হিলিয়াম','অক্সিজেন','ক্লোরিন','মিথেন'],['Helium','Oxygen','Chlorine','Methane'],0,'হিলিয়ামে শব্দ দ্রুত চলে। তবে এটা শ্বাসে নেওয়া বিপজ্জনক।','Sound is faster in helium. Inhaling it is dangerous, though.',1],
 ];
 /* =====================================================================
    ADD YOUR OWN QUESTIONS HERE  /  এখানে নিজের প্রশ্ন যোগ করো
@@ -157,8 +206,9 @@ const BANK=[
    Order: [subject, Bangla question, English question,
            4 Bangla options, 4 English options (or null if same),
            number of the correct option: 0, 1, 2 or 3,
-           Bangla explanation, English explanation]
-   subject is one of: 'phy', 'che', 'math', 'bio'
+           Bangla explanation, English explanation,
+           (optional) difficulty: 1 easy, 2 medium, 3 hard]
+   subject is one of: 'phy', 'che', 'math', 'bio', 'fact'
    End every line with a comma. Example (remove the // to switch it on):
    ===================================================================== */
 const MY_QUESTIONS=[
@@ -167,13 +217,16 @@ const MY_QUESTIONS=[
 ];
 /* ================= end of your questions ================= */
 function allQuestions(){
-  return BANK.concat(MY_QUESTIONS).map((b,i)=>({id:(i<BANK.length?'b':'c')+i,sub:b[0],bn:b[1],en:b[2],obn:b[3],oen:b[4]||b[3],a:b[5],xbn:b[6],xen:b[7]}));
+  return BANK.concat(MY_QUESTIONS).map((b,i)=>({id:(i<BANK.length?'b':'c')+i,sub:b[0],bn:b[1],en:b[2],obn:b[3],oen:b[4]||b[3],a:b[5],xbn:b[6],xen:b[7],d:b[8]||1}));
 }
 let asked=new Set();
 function pickQuestion(){
   const all=allQuestions();
   let pool=all.filter(q=>!asked.has(q.id));
   if(!pool.length){asked.clear();pool=all;}
+  // questions get harder as the run goes on: easy, then medium, then hard
+  const l=lvl(),want=l<=2?1:l<=4?2:3,tier=pool.filter(q=>q.id[0]==='c'||q.d===want||(Math.random()<.15&&q.d<want));
+  if(tier.length)pool=tier;
   // your own questions and the student's favourite subject come up more often
   const mine=pool.filter(q=>q.id[0]==='c'),fav=pool.filter(q=>q.sub===S.profile?.fav);
   const r=Math.random(),from=(mine.length&&r<.4)?mine:(fav.length&&r<.65)?fav:pool;
@@ -371,7 +424,7 @@ board=group(scene);mesh(boxG(.9,.1,1.7),0xf43f5e,0,0,0,board);mesh(boxG(.5,.04,1
 /* ---------- worlds ---------- */
 const LANE=2.2,WORLD_LEN=320;
 const WORLDS=[
- {id:'road',bn:'স্কুল রোড',en:'School Road',sky:0x8ed8ff,ground:0x67b35b,road:0x4b5563,fog:[45,115],g:30,jv:11,boss:null,wall:['SS RUSH','#dc2626']},
+ {id:'road',bn:'স্কুল রোড',en:'School Road',sky:0x8ed8ff,ground:0x67b35b,road:0x4b5563,fog:[45,115],g:30,jv:11,boss:5,wall:['SS RUSH','#dc2626']},
  {id:'school',bn:'স্কুলের ভেতর',en:'Inside the School',sky:0xf6e7c4,ground:0xb08968,road:0xd9b98c,fog:[35,100],g:30,jv:11,boss:0},
  {id:'under',bn:'স্কুলের নিচের সুড়ঙ্গ',en:'Under the School',sky:0x1c1410,ground:0x3b2a20,road:0x5c4a3d,fog:[22,85],g:30,jv:11,boss:1},
  {id:'lab',bn:'বিজ্ঞান ল্যাব',en:'Science Lab',sky:0x123c44,ground:0x1d5c63,road:0x2f3e56,fog:[32,100],g:30,jv:11,boss:2},
@@ -379,9 +432,10 @@ const WORLDS=[
  {id:'mars',bn:'মঙ্গল গ্রহ',en:'Mars',sky:0xe0906a,ground:0xa64b2a,road:0x7c3a24,fog:[40,120],g:21,jv:10.3,boss:4,space:true}
 ];
 const groundMat=new THREE.MeshLambertMaterial({color:WORLDS[0].ground}),roadMat=new THREE.MeshLambertMaterial({color:WORLDS[0].road});
-mesh(new THREE.PlaneGeometry(200,280),groundMat,0,-.02,-100,scene).rotation.x=-Math.PI/2;
-mesh(new THREE.PlaneGeometry(7.4,280),roadMat,0,0,-100,scene).rotation.x=-Math.PI/2;
-for(const s of[-1,1])mesh(boxG(.4,.18,280),0xe5e7eb,s*3.95,.09,-100,scene);
+const groundMesh=mesh(new THREE.PlaneGeometry(200,280,20,90),groundMat,0,-.02,-100,scene);groundMesh.rotation.x=-Math.PI/2;
+const roadMesh=mesh(new THREE.PlaneGeometry(7.4,280,4,90),roadMat,0,0,-100,scene);roadMesh.rotation.x=-Math.PI/2;
+const edgeMat=new THREE.MeshBasicMaterial({color:0xe5e7eb}),edgeG=new THREE.BoxGeometry(.4,.18,280,1,1,90);
+for(const s of[-1,1])mesh(edgeG,edgeMat,s*3.95,.09,-100,scene);
 const dashes=[];
 for(let i=0;i<22;i++)for(const x of[-1.1,1.1])dashes.push(mesh(boxG(.12,.02,2.4),0xf8fafc,x,.015,-i*7,scene));
 const COL=[0xf4a261,0xe76f51,0x2a9d8f,0xe9c46a,0x457b9d,0xc77dff,0xf28482,0x84a59d];
@@ -438,8 +492,10 @@ function buildWorlds(){
 const stars=(()=>{const p=[];for(let i=0;i<500;i++)p.push((Math.random()-.5)*220,8+Math.random()*70,-40-Math.random()*95);const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));const m=new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:.5,fog:false}));m.visible=false;scene.add(m);return m;})();
 function showWorld(i){
   const w=WORLDS[i];worldGroups.forEach((g,k)=>g.root.visible=k===i);
-  scene.background.setHex(w.sky);scene.fog.color.setHex(w.sky);scene.fog.near=w.fog[0];scene.fog.far=w.fog[1];
-  groundMat.color.setHex(w.ground);roadMat.color.setHex(w.road);stars.visible=w.id==='moon';
+  setSky(w);scene.fog.color.setHex(w.sky);scene.fog.near=w.fog[0];scene.fog.far=w.fog[1];
+  groundMat.color.setHex(w.ground);roadMat.color.setHex(w.road);stars.visible=w.id==='moon'||w.id==='space';
+  const space=w.id==='space';groundMesh.visible=!space;roadMat.transparent=space;roadMat.opacity=space?.45:1;roadMat.needsUpdate=true;
+  edgeMat.color.setHex(space?0x22d3ee:w.edge||0xe5e7eb);dashes.forEach(d=>d.visible=!space);setAmbient(w.amb||AMB[w.id]);
 }
 
 /* ---------- obstacles, villains, pickups ---------- */
@@ -469,10 +525,11 @@ function makeObstacle(type,wid){
   }
   return {g,len,type:type==='low'||type==='high'?type:'full'};
 }
-function makeRoller(wid){const g=new THREE.Group(),i=group(g,0,.55,0);mesh(sphG(.55),{road:0x111111,school:0x2563eb,under:0x78716c,lab:0x4ade80,moon:0xd1d5db,mars:0xc2410c}[wid],0,0,0,i);mesh(torG(.57,.05),0xffffff,0,0,0,i);mesh(torG(.57,.05),0xfde047,0,0,0,i).rotation.y=Math.PI/2;g.userData.roll=i;return g;}
+const RCOL={road:0x111111,school:0x2563eb,under:0x78716c,lab:0x4ade80,moon:0xd1d5db,mars:0xc2410c,space:0x64748b},VCOL={road:0x7c3aed,school:0xdc2626,under:0x16a34a,lab:0x84cc16,moon:0x22d3ee,mars:0xea580c,space:0x22c55e};
+function makeRoller(wid){const g=new THREE.Group(),i=group(g,0,.55,0);mesh(sphG(.55),RCOL[wid],0,0,0,i);mesh(torG(.57,.05),0xffffff,0,0,0,i);mesh(torG(.57,.05),0xfde047,0,0,0,i).rotation.y=Math.PI/2;g.userData.roll=i;return g;}
 function makeSpring(){const g=new THREE.Group();mesh(boxG(1.7,.15,1),0x334155,0,.08,0,g);mesh(torG(.4,.07),0xe2e8f0,0,.22,0,g).rotation.x=Math.PI/2;mesh(boxG(1.5,.12,.85),0xf43f5e,0,.36,0,g);sign('▲▲','#f43f5e','#ffffff',1,.4,g,0,.43,0).rotation.x=-Math.PI/2;return g;}
 function makeVillain(wid){
-  const g=new THREE.Group(),b=group(g),c={road:0x7c3aed,school:0xdc2626,under:0x16a34a,lab:0x84cc16,moon:0x22d3ee,mars:0xea580c}[wid];
+  const g=new THREE.Group(),b=group(g),c=VCOL[wid];
   mesh(sphG(.62),c,0,.85,0,b).scale.y=1.15;
   for(const s of[-1,1]){mesh(sphG(.17),0xffffff,s*.22,1.05,.52,b);mesh(sphG(.08),0x111111,s*.22,1.04,.68,b);mesh(boxG(.3,.07,.08),0x111111,s*.22,1.27,.6,b).rotation.z=s*.45;
     mesh(cylG(0,.13,.45,8),0xfff8e7,s*.35,1.62,0,b).rotation.z=-s*.45;mesh(sphG(.2),c,s*.78,.75,0,b);mesh(boxG(.3,.22,.4),0x1f2937,s*.28,.11,0,b);}
@@ -484,6 +541,7 @@ function makeCoin(){const g=new THREE.Group();mesh(cylG(.3,.3,.09,18),coinMat,0,
 const POWERS={
  magnet:{bn:'চুম্বক',en:'Magnet',c:0xef4444,t:10},jet:{bn:'রকেট ব্যাগ',en:'Rocket Bag',c:0xf97316,t:7},shield:{bn:'ঢাল',en:'Shield',c:0x22d3ee,t:12},
  double:{bn:'২ গুণ স্কোর',en:'2x Score',c:0xa855f7,t:12},slow:{bn:'ধীর সময়',en:'Slow Time',c:0x22c55e,t:7},shoes:{bn:'সুপার জুতা',en:'Super Shoes',c:0x3b82f6,t:10},
+ triple:{bn:'তিন লেজার',en:'Triple Laser',c:0xfb7185,t:10},
  hover:{bn:'হোভারবোর্ড',en:'Hoverboard',c:0xf43f5e,t:15},giant:{bn:'দৈত্য মোড',en:'Giant Mode',c:0xfacc15,t:7},ghost:{bn:'ভূত মোড',en:'Ghost Mode',c:0xe2e8f0,t:8}
 };
 function makePower(k){
@@ -496,6 +554,7 @@ function makePower(k){
   else if(k==='shoes'){mesh(boxG(.3,.4,.3),c,0,.08,0,i);mesh(boxG(.34,.18,.62),c,0,-.2,.16,i);mesh(boxG(.35,.07,.63),0xffffff,0,-.3,.16,i);}
   else if(k==='hover'){mesh(boxG(.9,.12,.4),c,0,0,0,i).rotation.z=.3;mesh(boxG(.6,.05,.42),0x22d3ee,0,.09,0,i).rotation.z=.3;}
   else if(k==='giant'){mesh(cylG(0,.4,.45),c,0,.2,0,i);mesh(boxG(.3,.4,.2),c,0,-.2,0,i);}
+  else if(k==='triple'){for(const s of[-1,0,1])mesh(boxG(.11,.7,.11),glow(c),s*.24,0,0,i).rotation.z=-s*.3;}
   else{mesh(sphG(.34),c,0,.08,0,i);mesh(cylG(.34,.34,.3),c,0,-.1,0,i);for(const s of[-1,1])mesh(sphG(.07),0x111111,s*.12,.1,.32,i);}
   mesh(torG(.62,.04),glow(c),0,0,0,g);return g;
 }
@@ -509,16 +568,46 @@ function makeGate(portal,next){
 }
 
 /* ---------- bosses ---------- */
+/* hp = correct answers needed (3 to 5); sp = that boss's special attack */
 const BOSSES=[
- {bn:'হোমওয়ার্ক দানব',en:'Homework Monster',attack:['lane'],ammo:0xffffff,say:['তোমার বাড়ির কাজ কোথায়?!','Where is your homework?!'],hurt:['আমার পাতা ছিঁড়ে গেল!','My pages!']},
- {bn:'সুড়ঙ্গ রাক্ষস',en:'Tunnel Ogre',attack:['wave','lane'],ammo:0x78716c,say:['আমার সুড়ঙ্গে কে রে?','Who is in my tunnel?'],hurt:['উফ! এত বুদ্ধি!','Ouch! Too clever!']},
- {bn:'প্রফেসর অ্যাসিড',en:'Professor Acid',attack:['double','lane'],ammo:0x84cc16,say:['এই বিক্রিয়াটা তুমি পারবে না!','You cannot handle this reaction!'],hurt:['আমার ফ্লাস্ক!','My flask!']},
- {bn:'রোবো হেডমাস্টার',en:'Robo Headmaster',attack:['beam','double','lane'],ammo:0xff2d55,say:['বিপ বিপ। শৃঙ্খলা ভঙ্গ!','Beep beep. Rule broken!'],hurt:['সিস্টেম... ত্রুটি!','System... error!']},
- {bn:'এলিয়েন পরীক্ষক',en:'Alien Examiner',attack:['lane','double','wave','beam'],ammo:0xc084fc,say:['পৃথিবীর ছাত্র, পরীক্ষা দাও!','Earth student, face my exam!'],hurt:['এ কী! পুরো নম্বর?!','What! Full marks?!']}
+ {bn:'হোমওয়ার্ক দানব',en:'Homework Monster',hp:3,attack:['lane'],ammo:0xffffff,sp:['পাতার ঝড়','Paper storm',['lane','lane','lane']],say:['তোমার বাড়ির কাজ কোথায়?!','Where is your homework?!'],hurt:['আমার পাতা ছিঁড়ে গেল!','My pages!']},
+ {bn:'সুড়ঙ্গ রাক্ষস',en:'Tunnel Ogre',hp:4,attack:['wave','lane','roll'],ammo:0x78716c,sp:['ভূমিকম্প','Earthquake',['wave','wave','roll']],say:['আমার সুড়ঙ্গে কে রে?','Who is in my tunnel?'],hurt:['উফ! এত বুদ্ধি!','Ouch! Too clever!']},
+ {bn:'প্রফেসর অ্যাসিড',en:'Professor Acid',hp:4,attack:['double','lane','rain'],ammo:0x84cc16,sp:['অ্যাসিড বৃষ্টি','Acid rain',['rain','rain','rain']],say:['এই বিক্রিয়াটা তুমি পারবে না!','You cannot handle this reaction!'],hurt:['আমার ফ্লাস্ক!','My flask!']},
+ {bn:'রোবো হেডমাস্টার',en:'Robo Headmaster',hp:5,attack:['beam','double','lane'],ammo:0xff2d55,sp:['লেজার তাণ্ডব','Laser fury',['beam','wave','beam']],say:['বিপ বিপ। শৃঙ্খলা ভঙ্গ!','Beep beep. Rule broken!'],hurt:['সিস্টেম... ত্রুটি!','System... error!']},
+ {bn:'এলিয়েন পরীক্ষক',en:'Alien Examiner',hp:5,attack:['lane','double','wave','beam'],ammo:0xc084fc,sp:['উল্কা আক্রমণ','Meteor strike',['rain','wave','beam','double']],say:['পৃথিবীর ছাত্র, পরীক্ষা দাও!','Earth student, face my exam!'],hurt:['এ কী! পুরো নম্বর?!','What! Full marks?!']},
+ {bn:'ট্রাফিক দানব',en:'Traffic Titan',hp:3,attack:['roll','lane'],ammo:0x111111,sp:['চাকা গড়ানো','Tyre rush',['roll','roll','roll']],say:['লাল বাতি! থামো!','Red light! Stop!'],hurt:['আমার ইঞ্জিন!','My engine!']},
+ {bn:'জঙ্গল গরিলা',en:'Jungle Gorilla',hp:3,attack:['roll','wave'],ammo:0x8b5a2b,sp:['নারকেল বৃষ্টি','Coconut shower',['rain','rain','roll']],say:['আমার কলা কই?','Where is my banana?'],hurt:['উ উ আ আ!','Ooh ooh aah!']},
+ {bn:'ফেরাউন মমি',en:'Pharaoh Mummy',hp:4,attack:['lane','beam','roll'],ammo:0xfbbf24,sp:['বালুর ঝড়','Sand storm',['wave','double','wave']],say:['কে আমার ঘুম ভাঙাল?','Who woke me up?'],hurt:['আমার ব্যান্ডেজ!','My bandages!']},
+ {bn:'বরফ ইয়েতি',en:'Frost Yeti',hp:4,attack:['roll','double'],ammo:0xe0f2fe,sp:['তুষারধস','Avalanche',['roll','rain','roll']],say:['ঠান্ডায় জমে যাও!','Freeze!'],hurt:['গরম লাগছে!','Too hot!']},
+ {bn:'লাভা ড্রাগন',en:'Lava Dragon',hp:5,attack:['lane','wave','rain'],ammo:0xf97316,sp:['অগ্নি নিঃশ্বাস','Fire breath',['beam','double','wave']],say:['গর্‌র্‌! ভস্ম হয়ে যাও!','Grrr! Burn!'],hurt:['আমার শিং!','My horns!']},
+ {bn:'ক্র্যাকেন',en:'Kraken',hp:5,attack:['double','wave'],ammo:0xc084fc,sp:['বুদবুদ বোমা','Bubble bombs',['rain','double','rain']],say:['গভীর সাগরে স্বাগতম!','Welcome to the deep!'],hurt:['আমার শুঁড়!','My tentacle!']},
+ {bn:'গ্লিচ বট',en:'Glitch Bot',hp:4,attack:['beam','double'],ammo:0x22d3ee,sp:['সিস্টেম ওভারলোড','Overload',['beam','beam','wave']],say:['০১১০... ধরা পড়েছ!','0110... target found!'],hurt:['রিবুট হচ্ছে...','Rebooting...']},
+ {bn:'ক্যান্ডি রাজা',en:'Gummy King',hp:3,attack:['roll','lane'],ammo:0xf472b6,sp:['ললিপপ বৃষ্টি','Lollipop rain',['rain','rain','double']],say:['মিষ্টি ছাড়া যাবে না!','No leaving without sweets!'],hurt:['আমি গলে যাচ্ছি!','I am melting!']},
+ {bn:'কুমড়ো রাজা',en:'Pumpkin King',hp:4,attack:['lane','rain'],ammo:0xfb923c,sp:['ভূতের নাচ','Ghost dance',['double','wave','double']],say:['ভৌ! ভয় পেলে?','Boo! Scared?'],hurt:['আমার আলো নিভে গেল!','My candle!']},
+ {bn:'বই-ড্রাগন',en:'Book Wyrm',hp:4,attack:['double','lane','rain'],ammo:0xfff8e7,sp:['বইয়ের ঝড়','Book storm',['lane','double','rain']],say:['চুপ! এটা লাইব্রেরি!','Shh! This is a library!'],hurt:['আমার মলাট!','My cover!']},
+ {bn:'গিয়ার গোলেম',en:'Gear Golem',hp:5,attack:['roll','beam'],ammo:0xfacc15,sp:['গিয়ার তাণ্ডব','Gear frenzy',['roll','wave','roll','beam']],say:['ঘড়ড়... থেঁতলে দেবো!','Clank... crush!'],hurt:['স্ক্রু ঢিলা!','Loose screw!']},
+ {bn:'মাদারশিপ',en:'Mothership',hp:5,attack:['lane','double','beam','wave'],ammo:0xf43f5e,sp:['প্লাজমা ঝড়','Plasma storm',['double','beam','double','wave']],say:['মহাকাশ আমাদের!','Space is ours!'],hurt:['ঢাল ভেঙে গেছে!','Shields failing!']}
+];
+/* extra boss models (boss 5 onwards), all built facing the player */
+const eyes=(g,y,z,d,r,col=0xdc2626)=>{for(const s of[-1,1]){mesh(sphG(r),0xffffff,s*d,y,z,g);mesh(sphG(r*.5),glow(col),s*d,y,z+r*.8,g);mesh(boxG(r*2.2,r*.4,r*.4),0x111111,s*d,y+r*1.3,z+r*.5,g).rotation.z=s*.45;}};
+const MODELS=[
+ g=>{mesh(boxG(3,1.5,1.6),0xdc2626,0,1.7,0,g);mesh(boxG(2.2,1.2,1.3),0xfacc15,0,3,0,g);eyes(g,3.1,.7,.5,.28,0x111111);mesh(boxG(2,.5,.1),0x111111,0,1.5,.85,g);for(const s of[-1,1]){mesh(cylG(.75,.75,.6,16),0x111111,s*1.6,.75,0,g).rotation.z=Math.PI/2;mesh(sphG(.22),glow(0xfff3a3),s*1.1,2.1,.82,g);}for(const [y,c] of[[4.75,0xef4444],[4.3,0xfacc15],[3.85,0x22c55e]])mesh(sphG(.22),glow(c),0,y,0,g);},
+ g=>{mesh(sphG(1.3),0x3f3f46,0,2.2,0,g).scale.set(1.2,1.1,.9);mesh(sphG(.7),0x3f3f46,0,3.8,.2,g);mesh(sphG(.5),0xa8a29e,0,3.65,.65,g);eyes(g,3.95,.85,.24,.14);mesh(sphG(.8),0xa8a29e,0,2.2,.7,g).scale.set(1,1,.4);for(const s of[-1,1]){mesh(cylG(.45,.55,2.4),0x3f3f46,s*1.65,1.9,.2,g).rotation.z=s*.25;mesh(sphG(.6),0x27272a,s*2,.65,.2,g);}},
+ g=>{mesh(cylG(.8,1,3),0xe7e5e4,0,1.9,0,g);for(let k=0;k<8;k++)mesh(torG(.9-k*.02,.07),0xa8a29e,0,.6+k*.36,0,g).rotation.x=Math.PI/2+(k%2?.12:-.12);mesh(sphG(.7),0xe7e5e4,0,3.9,0,g);mesh(cylG(.55,1.05,1,4),0xfbbf24,0,4.45,-.1,g);mesh(boxG(.3,1.6,.3),0x1d4ed8,-.75,3.6,0,g);mesh(boxG(.3,1.6,.3),0x1d4ed8,.75,3.6,0,g);eyes(g,3.95,.62,.25,.14,0x22c55e);},
+ g=>{mesh(sphG(1.4),0xf1f5f9,0,2,0,g).scale.set(1,1.3,.9);mesh(sphG(.8),0xf1f5f9,0,4,.1,g);mesh(sphG(.55),0x7dd3fc,0,3.9,.6,g);eyes(g,4.05,1.05,.22,.13,0x1d4ed8);for(const s of[-1,1]){mesh(cylG(.4,.5,2),0xe2e8f0,s*1.5,2.2,0,g).rotation.z=s*.7;mesh(cylG(0,.2,.7,8),0x38bdf8,s*.6,4.8,0,g).rotation.z=-s*.5;mesh(sphG(.55),0xcbd5e1,s*.65,.45,.2,g);}},
+ g=>{mesh(sphG(1.2),0xb91c1c,0,2.2,0,g);mesh(boxG(1.3,.9,1.6),0xdc2626,0,3.8,.6,g);mesh(boxG(1.2,.25,1.4),0x7f1d1d,0,3.15,.7,g);eyes(g,4.15,1.35,.35,.18,0xfacc15);for(const s of[-1,1]){const w=mesh(cylG(0,1.6,2.8,3),0xf97316,s*2.2,3,-.4,g);w.rotation.z=s*-1.35;w.scale.z=.15;mesh(cylG(0,.16,.9,8),0xfff8e7,s*.45,4.6,.2,g).rotation.z=-s*.4;}for(let k=0;k<5;k++)mesh(sphG(.55-k*.08),0xb91c1c,Math.sin(k)*1.2,1.2-k*.15,-.8-k*.4,g);mesh(sphG(.25),glow(0xfde047),0,3.4,1.5,g);},
+ g=>{mesh(sphG(1.4),0x7c3aed,0,3.2,0,g).scale.set(1,1.2,1);eyes(g,3.2,1.3,.55,.32,0x111111);for(let k=0;k<8;k++){const a=k*Math.PI/4;for(let j=0;j<5;j++)mesh(sphG(.36-j*.05),j%2?0xc084fc:0x6d28d9,Math.cos(a)*(.8+j*.42),1.9-j*.4+Math.sin(j*1.4+k)*.25,Math.sin(a)*(.6+j*.25),g);}},
+ g=>{mesh(boxG(2.4,2.4,.8),0x111827,0,2.7,0,g);for(let k=0;k<9;k++)mesh(boxG(2.6,.07,.85),glow(k%2?0x22d3ee:0xf472b6),0,1.6+k*.28,0,g).position.x=(k%3-1)*.18;eyes(g,3.2,.55,.55,.25,0x22d3ee);for(const s of[-1,1]){mesh(boxG(.5,.5,.5),glow(0xf472b6),s*1.9,2.6,0,g);mesh(boxG(.3,.3,.3),glow(0x22d3ee),s*2.3,3.6,0,g);mesh(boxG(.5,1.4,.5),0x374151,s*.6,.7,0,g);}},
+ g=>{mesh(sphG(1.3),glass(0xf43f5e,.85),0,1.8,0,g).scale.y=1.15;mesh(sphG(.85),glass(0x22c55e,.85),0,3.6,0,g);eyes(g,3.7,.8,.3,.18,0x111111);mesh(cylG(.55,.55,.3),0xfbbf24,0,4.5,0,g);for(let k=0;k<6;k++){const a=k*Math.PI/3;mesh(cylG(0,.14,.45,6),0xfbbf24,Math.cos(a)*.45,4.85,Math.sin(a)*.45,g);}for(const s of[-1,1]){mesh(cylG(.08,.08,3),0xffffff,s*1.8,1.6,.3,g);mesh(torG(.45,.2),0xf472b6,s*1.8,3.3,.3,g);}},
+ g=>{for(let k=-2;k<3;k++)mesh(sphG(1.15),k%2?0xea580c:0xf97316,k*.45,2.6,-Math.abs(k)*.18,g).scale.x=.75;mesh(cylG(.18,.3,.7),0x166534,0,3.9,0,g);for(const s of[-1,1]){mesh(cylG(0,.4,.5,3),glow(0xfde047),s*.55,2.9,1.1,g);mesh(cylG(.12,.12,1.8),0x166534,s*1.7,1.8,0,g).rotation.z=s*.8;}for(let k=-3;k<4;k++)mesh(boxG(.22,.3+(k&1)*.18,.1),glow(0xfde047),k*.2,2.05,1.12,g);},
+ g=>{for(let k=0;k<7;k++){const b=mesh(boxG(2-k*.12,.55,1.4),COL[k%8],Math.sin(k*.9)*.8,.5+k*.55,-.3,g);b.rotation.y=Math.sin(k)*.4;mesh(boxG(1.8-k*.12,.4,1.45),0xfff8e7,0,0,.03,b);}mesh(boxG(1.8,1.2,1),0x7c2d12,0,4.6,0,g);eyes(g,4.75,.55,.4,.24,0x16a34a);mesh(boxG(1.4,.2,.12),0xfff8e7,0,4.2,.52,g);},
+ g=>{mesh(boxG(2.2,2.2,1),0x78716c,0,2.4,0,g);mesh(boxG(1.2,1,.9),0xa8a29e,0,4.1,0,g);eyes(g,4.15,.5,.28,.16,0xfacc15);for(const [x,y,r] of[[0,2.4,.8],[-1.7,3.2,.6],[1.7,3.2,.6]]){mesh(torG(r,.2),0xfacc15,x,y,.62,g);for(let k=0;k<8;k++){const a=k*Math.PI/4;mesh(boxG(.25,.25,.25),0xfacc15,x+Math.cos(a)*(r+.25),y+Math.sin(a)*(r+.25),.62,g);}}for(const s of[-1,1]){mesh(boxG(.6,1.8,.6),0x57534e,s*1.6,1.6,0,g);mesh(boxG(.7,1.2,.8),0x44403c,s*.65,.6,0,g);}},
+ g=>{mesh(sphG(2.4),0x475569,0,3,0,g).scale.set(1.5,.35,1);mesh(sphG(1.1),glass(0xf43f5e,.6),0,3.8,0,g);eyes(g,3.9,.95,.4,.24);for(let k=0;k<14;k++){const a=k*Math.PI/7;mesh(sphG(.17),glow(k%2?0x22d3ee:0xf43f5e),Math.cos(a)*3.5,3,Math.sin(a)*2.3,g);}for(const s of[-1,0,1])mesh(cylG(.18,.3,1),0x1e293b,s*1.6,2,.8,g);}
 ];
 function makeBoss(i){
   const g=new THREE.Group();let person=null;
-  if(i===0){mesh(boxG(2.6,3.2,.7),0x2563eb,0,2.3,0,g);mesh(boxG(2.3,2.9,.75),0xfff8e7,.1,2.3,.02,g);for(let k=0;k<5;k++)mesh(boxG(1.9,.05,.05),0x93c5fd,.1,1.2+k*.3,.42,g);
+  if(i>=5){MODELS[i-5](g);}
+  else if(i===0){mesh(boxG(2.6,3.2,.7),0x2563eb,0,2.3,0,g);mesh(boxG(2.3,2.9,.75),0xfff8e7,.1,2.3,.02,g);for(let k=0;k<5;k++)mesh(boxG(1.9,.05,.05),0x93c5fd,.1,1.2+k*.3,.42,g);
     for(const s of[-1,1]){mesh(sphG(.32),0xffffff,s*.55,3.1,.45,g);mesh(sphG(.15),0xdc2626,s*.55,3.08,.73,g);mesh(boxG(.7,.14,.14),0x111111,s*.55,3.55,.65,g).rotation.z=s*.45;mesh(cylG(.16,.16,1.5),0x1f2937,s*1.7,2,0,g).rotation.z=s*.9;mesh(boxG(.5,.6,.5),0x1f2937,s*.6,.35,0,g);}
     mesh(boxG(1.6,.6,.1),0x450a0a,.05,2,.44,g);for(let k=-3;k<4;k++)mesh(cylG(.11,0,.28,6),0xffffff,k*.22,2.18,.5,g);sign('HOMEWORK','#dc2626','#ffffff',2,.45,g,0,4.15,.1);}
   else if(i===1||i===2){const o=i===1?{w:1.5,h:1.1,arm:.22,skin:0x4d9a4a,shirt:0x78350f,pant:0x44403c,hair:0x1c1917,muscle:false,belly:true,angry:true}:{w:1.05,h:1.15,arm:.12,shirt:0xf8fafc,pant:0x334155,hair:0x65a30d,extra:'glasses',angry:true,tie:0x7c3aed};
@@ -584,38 +673,46 @@ function endBoss(){if(G&&G.boss){scene.remove(G.boss.g);G.boss=null;}$('boss').h
 const particles=[];
 function burst(x,y,z,color,n=10){for(let i=0;i<n;i++){const m=mesh(boxG(.11,.11,.11),glow(color),x,y,z,scene);particles.push({m,v:new THREE.Vector3((Math.random()-.5)*6,Math.random()*5,(Math.random()-.5)*6),life:.6});}}
 function newRun(){
+  $('warp').style.opacity=0;
   clearItems();clearThreats();endBoss();asked.clear();
   G={dist:0,score:0,coins:0,lane:0,prev:0,x:0,y:0,vy:0,slide:0,speed:14,pow:{},inv:0,stumble:0,nextRow:30,rows:0,noFull:0,intro:4,
      hits:S.char==='vom'?1:0,smash:S.char==='greentea'?3:0,q:[],revives:0,chalkT:14,chalk:null,shots:[],ammo:3,bookAt:7,done:false,best:S.best,
-     wi:0,loop:0,worldStart:0,boss:null,bossDone:false,gate:null,bosses:0,worlds:new Set([0]),talkT:5,shake:0,air:false,flip:0,squash:0};
+     wi:0,loop:0,worldStart:0,worldT:0,hp:3,far:1,orig:0,resume:1,lastSpace:0,time:0,life:0,exits:0,ult:0,warp:null,fireCd:0,firing:false,dz:0,powerGap:0,boss:null,bossDone:false,gate:null,bosses:0,worlds:new Set([0]),talkT:5,shake:0,air:false,flip:0,squash:0};
   setWorld(0);
 }
 function setWorld(i){
-  G.wi=i;G.worlds.add(i);G.worldStart=G.dist;G.bossDone=false;showWorld(i);
+  G.wi=i;G.worlds.add(i);G.worldStart=G.dist;G.worldT=0;G.hp=3;G.bossDone=false;G.firing=false;if(i<6){G.orig=i;G.far=Math.max(G.far,i+1);}showWorld(i);
   const space=!!WORLDS[i].space;buildHero(space);
   teachers.forEach(t=>t.root.visible=false);const z=teacher.root.position.z,x=teacher.root.position.x;teacher=teachers[space?1:0];teacher.root.position.set(x,0,z);
 }
 function toast(bn,en){const t=$('toast');t.textContent=L(bn,en);t.classList.remove('on');void t.offsetWidth;t.classList.add('on');}
 
 function move(d){if(state!=='run')return;const n=Math.max(-1,Math.min(1,G.lane+d));if(n!==G.lane){G.prev=G.lane;G.lane=n;SFX.move();}}
-function jump(){if(state!=='run'||G.pow.jet)return;if(G.y<=.02){const w=WORLDS[G.wi];G.vy=G.pow.shoes?w.jv*1.43:w.jv;G.slide=0;if(G.pow.shoes||Math.random()<.2)G.flip=Math.PI*2;SFX.jump();}}
+function jump(){if(state!=='run'||G.pow.jet||G.warp)return;if(G.y<=.02){const w=WORLDS[G.wi];G.vy=G.pow.shoes?w.jv*1.43:w.jv;G.slide=0;if(G.pow.shoes||Math.random()<.2)G.flip=Math.PI*2;SFX.jump();}}
 function slide(){if(state!=='run'||G.pow.jet)return;if(G.y>.05)G.vy=-20;G.slide=.75;G.flip=0;SFX.slide();}
 function throwBook(){
   if(state!=='run')return;
+  if(WORLDS[G.wi].ship)return fire();
   if(G.ammo<=0){toast('বই শেষ! বইয়ের স্তূপ কুড়াও','No books left! Pick up a stack');return;}
   G.ammo--;const g=new THREE.Group();mesh(boxG(.55,.14,.7),0x2563eb,0,0,0,g);mesh(boxG(.5,.1,.72),0xfff8e7,.04,0,0,g);
   addItem('throw',g,G.lane,-1,1.2);g.position.x=G.x;SFX.zap();
 }
 
+function pickPower(){
+  // the rocket bag is four times as likely as the others
+  const bag=WORLDS[G.wi].ship?['triple','triple','triple','shield','magnet','double','slow','ghost']:Object.keys(POWERS).filter(k=>k!=='triple').concat('jet','jet','jet');
+  return rand(bag);
+}
 function spawnRow(z){
   G.rows++;
   const wid=WORLDS[G.wi].id,lanes=[-1,0,1].sort(()=>Math.random()-.5);
   if(G.pow.jet){for(let i=0;i<5;i++)addItem('coin',makeCoin(),lanes[0],z-i*2,5.2);return;}
   // special rows: villain, rolling ball, spring launcher
+  const ship_=!!WORLDS[G.wi].ship;
   const r0=Math.random();
   if(G.rows>4&&r0<.08){addItem('villain',makeVillain(wid),lanes[0],z);for(let i=0;i<4;i++)addItem('coin',makeCoin(),lanes[1],z+3-i*2,.9);return;}
-  if(G.rows>5&&r0<.16){const g=makeRoller(wid);addItem('obs',g,lanes[0],z,0,{type:'low',len:1,mv:6});G.noFull=3;return;}
-  if(G.rows>3&&r0<.23){addItem('spring',makeSpring(),lanes[0],z);for(let i=0;i<7;i++)addItem('coin',makeCoin(),lanes[0],z-3-i*2,1.6+Math.sin((i+1)/8*Math.PI)*3);return;}
+  if(!ship_&&G.rows>5&&r0<.16){const g=makeRoller(wid);addItem('obs',g,lanes[0],z,0,{type:'low',len:1,mv:6});G.noFull=3;return;}
+  if(!ship_&&G.rows>3&&r0<.23){addItem('spring',makeSpring(),lanes[0],z);for(let i=0;i<7;i++)addItem('coin',makeCoin(),lanes[0],z-3-i*2,1.6+Math.sin((i+1)/8*Math.PI)*3);return;}
   const n=G.rows<3?1:Math.random()<.45?2:Math.random()<.85?1:3;
   let full=0;
   for(let i=0;i<n;i++){
@@ -629,22 +726,27 @@ function spawnRow(z){
   if(G.noFull>0)G.noFull--;
   const free=lanes[n<3?n:0];
   if(G.rows===G.bookAt){addItem('book',makeGoldBook(),free,z,1.2);G.bookAt+=16;}
-  else if(G.rows>2&&Math.random()<.14){const k=rand(Object.keys(POWERS));addItem('power',makePower(k),free,z,1.2,{k});}
-  else if(n<3&&Math.random()<.14)addItem('ammo',makeAmmo(),free,z,1);
+  else if(G.rows>2&&(Math.random()<.34||++G.powerGap>=4)){const k=pickPower();G.powerGap=0;addItem('power',makePower(k),free,z,1.2,{k});}
+  else if(!ship_&&n<3&&Math.random()<.14)addItem('ammo',makeAmmo(),free,z,1);
   else if(n<3&&Math.random()<.8){for(let i=0;i<5;i++)addItem('coin',makeCoin(),free,z+4-i*2,.9);}
   else if(n===3){const o=items.filter(i=>i.kind==='obs').slice(-3).find(i=>i.type==='low');if(o)for(let i=0;i<5;i++)addItem('coin',makeCoin(),o.lane,z+3-i*1.5,1+Math.sin(i/4*Math.PI)*1.1);}
 }
 
 function hit(it){
-  if(G.inv>0||G.pow.ghost)return;
+  if(G.inv>0||G.pow.ghost||G.warp)return;
   const smash=()=>{if(it){burst(G.x,1,-.5,0xfbbf24,14);removeItem(it);}};
   if(G.pow.giant){smash();G.score+=50;SFX.hit();G.shake=.2;return;}
   if(G.smash>0&&it&&it.type==='low'){G.smash--;smash();SFX.hit();toast('ভেঙে ফেলেছে! '+G.smash+' বার বাকি','SMASH! '+G.smash+' left');return;}
   if(G.pow.shield){delete G.pow.shield;G.inv=1.5;smash();SFX.hit();toast('ঢাল বাঁচিয়ে দিল!','Shield saved you!');return;}
   if(G.pow.hover){delete G.pow.hover;G.inv=1.8;smash();SFX.hit();toast('বোর্ড ভেঙে গেল, তুমি বেঁচে গেলে!','Board broke, you are safe!');return;}
   if(G.hits>0){G.hits--;G.inv=1.8;smash();SFX.hit();toast('ভুঁড়ি বাউন্স! 😄','Tummy bounce! 😄');return;}
-  if(G.boss){G.boss.hearts--;G.inv=1.6;G.shake=.4;smash();SFX.hit();flash('#ff3b3b');bossHud();if(G.boss.hearts>0){say('boy',['আউ!','Ouch!'],1);return;}}
-  caught();
+  smash();loseHeart();
+}
+function loseHeart(){
+  G.hp--;G.inv=1.6;G.shake=.4;SFX.hit();flash('#ff3b3b');
+  if(G.boss)bossHud();
+  if(G.hp<=0){caught();return false;}
+  say('boy',['আউ!','Ouch!'],1);return true;
 }
 function stumble(){
   SFX.hit();G.shake=.3;
@@ -656,22 +758,29 @@ function caught(){state='caught';SFX.hit();burst(G.x,1.2,0,0xffffff,14);G.caught
 /* ---------- boss fight ---------- */
 function startBoss(){
   const id=WORLDS[G.wi].boss,b=BOSSES[id],m=makeBoss(id);
-  delete G.pow.jet;clearThreats();items.filter(i=>i.kind==='obs'||i.kind==='villain'||i.kind==='spring').forEach(removeItem);
-  m.g.position.set(0,0,-60);scene.add(m.g);
-  G.boss={id,b,g:m.g,person:m.person,hp:3,hearts:3,shots:0,t:2.6,qT:0,shake:0,dying:0};G.ammo=Math.max(G.ammo,3);
-  SFX.boss();flash('#7f1d1d');toast('বস ফাইট: '+b.bn,'BOSS: '+b.en);const fight=G.boss;setTimeout(()=>{if(G&&G.boss===fight)say('sir',b.say,3);},1600);bossHud();
+  clearThreats();
+  m.g.position.set(0,0,-90);scene.add(m.g);
+  const hp=Math.max(3,Math.min(5,b.hp+G.loop));
+  G.boss={id,b,g:m.g,person:m.person,hp,max:hp,shots:0,t:3,qT:0,shake:0,dying:0,queue:[],sp:8,qd:0,book:0};G.ammo=Math.max(G.ammo,3);
+  SFX.boss();flash('#7f1d1d');banner('⚠ '+L(b.bn,b.en)+' ⚠');const fight=G.boss;setTimeout(()=>{if(G&&G.boss===fight)say('sir',b.say,3);},1600);bossHud();
 }
 function bossHud(){
-  const B=G.boss;$('boss').hidden=!B;if(!B)return;
-  $('bossName').textContent=L(B.b.bn,B.b.en);$('bossHp').style.width=(B.hp/3*100)+'%';$('hearts').textContent='❤'.repeat(Math.max(0,B.hearts));
+  const B=G&&G.boss;$('boss').hidden=!B;if(!B)return;
+  $('bossName').textContent=L(B.b.bn,B.b.en);$('hearts').textContent='♦'.repeat(Math.max(0,B.hp))+'♢'.repeat(B.max-Math.max(0,B.hp));$('bossHp').style.width=Math.max(0,B.hp/B.max*100)+'%';
 }
-function warnStrip(x,w){const m=mesh(new THREE.PlaneGeometry(w,18),new THREE.MeshBasicMaterial({color:0xff3b3b,transparent:true,opacity:.35,depthWrite:false}),x,.03,-7,scene);m.rotation.x=-Math.PI/2;return m;}
-function bossShoot(){
-  const B=G.boss,kind=rand(B.b.attack),col=B.b.ammo,obj=new THREE.Group(),warn=[];let lanes=[];
+/* one correct answer = one attack = one boss HP */
+function damage(){const B=G.boss;if(!B||B.dying>0)return;B.hp--;B.shake=1;toast('-1','-1');if(B.hp<=0){B.hp=0;B.dying=1.8;B.queue=[];clearThreats();}bossHud();}
+function useUlt(){if(state!=='run'||!G.boss||G.boss.dying>0||G.ult<100)return;G.ult=0;clearThreats();G.boss.queue=[];G.boss.shots=0;flash('#67e8f9');SFX.win();askQuestion('boss');}
+function warnStrip(x,w){const m=mesh(new THREE.PlaneGeometry(w,18,1,12),new THREE.MeshBasicMaterial({color:0xff3b3b,transparent:true,opacity:.35,depthWrite:false}),x,.03,-7,scene);m.rotation.x=-Math.PI/2;return m;}
+function bossShoot(forced){
+  const B=G.boss,kind=forced||rand(B.b.attack),col=B.b.ammo,obj=new THREE.Group(),warn=[];let lanes=[];
   if(kind==='wave'){mesh(boxG(6.8,.6,.5),glow(col),0,.3,0,obj);warn.push(warnStrip(0,6.8));toast('⬆ লাফ দাও!','⬆ JUMP!');}
   else if(kind==='beam'){mesh(boxG(6.8,.5,.3),glow(col),0,1.75,0,obj);warn.push(warnStrip(0,6.8));toast('⬇ স্লাইড!','⬇ SLIDE!');}
-  else{lanes=kind==='double'?[-1,0,1].sort(()=>Math.random()-.5).slice(0,2):[G.lane];
-    for(const l of lanes){const p=group(obj,l*LANE,1,0);if(B.id===0)mesh(boxG(.9,1.1,.08),0xfff8e7,0,0,0,p);else mesh(rockG(.6),glow(col),0,0,0,p);warn.push(warnStrip(l*LANE,1.9));}}
+  else{lanes=kind==='double'||kind==='rain'?[-1,0,1].sort(()=>Math.random()-.5).slice(0,2):[G.lane];
+    for(const l of lanes){const p=group(obj,l*LANE,1,0);
+      if(kind==='roll'){mesh(sphG(.7),col,0,-.3,0,p);mesh(torG(.72,.08),0xffffff,0,-.3,0,p);}
+      else if(B.id===0||B.id===14)mesh(boxG(.9,1.1,.2),0xfff8e7,0,0,0,p);else{mesh(rockG(.6),glow(col),0,0,0,p);mesh(sphG(.85),glass(col,.28),0,0,0,p);}
+      warn.push(warnStrip(l*LANE,1.9));}}
   obj.position.z=-60;obj.visible=false;scene.add(obj);
   G.shots.push({kind,lanes,obj,warn,t:.9});SFX.tick();
   if(B.person)B.throwT=.5;
@@ -680,10 +789,10 @@ function updateShots(dt){
   for(let i=G.shots.length-1;i>=0;i--){
     const s=G.shots[i];
     if(s.t>0){s.t-=dt;s.warn.forEach(w=>w.material.opacity=.18+.25*Math.abs(Math.sin(s.t*11)));if(s.t<=0){s.obj.visible=true;s.obj.position.z=-13;}continue;}
-    s.obj.position.z+=21*dt;if(s.lanes.length)s.obj.children.forEach(c=>{c.rotation.x+=dt*8;c.rotation.z+=dt*5;});
-    const z=s.obj.position.z;let struck=false;
+    s.obj.position.z+=21*dt;if(s.lanes.length)s.obj.children.forEach(c=>{c.rotation.x+=dt*8;if(s.kind!=='roll')c.rotation.z+=dt*5;});
+    const z=s.obj.position.z;if(s.kind==='rain')s.obj.position.y=Math.max(0,-z-1)*.55;let struck=false;
     if(Math.abs(z)<.55&&!G.pow.jet){
-      if(s.kind==='wave')struck=G.y<.65;else if(s.kind==='beam')struck=G.slide<=0&&G.y<2.2;else struck=G.y<1.7&&s.lanes.some(l=>Math.abs(G.x-l*LANE)<1);
+      if(s.kind==='wave')struck=G.y<.65;else if(s.kind==='beam')struck=G.slide<=0&&G.y<2.2;else struck=G.y<(s.kind==='roll'?1:1.7)&&s.lanes.some(l=>Math.abs(G.x-l*LANE)<1);
     }
     if(struck||z>8){scene.remove(s.obj);s.warn.forEach(w=>scene.remove(w));G.shots.splice(i,1);if(struck){burst(G.x,1,0,G.boss?G.boss.b.ammo:0xffffff,14);hit(null);if(state!=='run')return;}}
   }
@@ -691,74 +800,108 @@ function updateShots(dt){
 function updateBoss(dt){
   const B=G.boss;
   const tz=B.dying>0?-22:-14;
-  B.g.position.z+=(tz-B.g.position.z)*Math.min(1,dt*2);
+  B.g.position.z+=(tz-B.g.position.z)*Math.min(1,dt*1.6);
   B.shake=Math.max(0,B.shake-dt);B.g.position.x=Math.sin(T*1.3)*1.6+(B.shake?Math.sin(T*50)*.4:0);
-  B.g.position.y=B.id===4?Math.sin(T*2)*.3:Math.abs(Math.sin(T*3))*.15;
+  B.g.position.y=B.id===4||B.id===10||B.id===16?.4+Math.sin(T*2)*.3:Math.abs(Math.sin(T*3))*.15;
+  if(!B.dying){B.g.rotation.z=Math.sin(T*2.1)*.04;const q=1+Math.sin(T*6)*.025;B.g.scale.set(1/q,q,1);}
   if(B.person){animate(B.person,T*4,'dance');B.throwT=Math.max(0,(B.throwT||0)-dt);if(B.throwT)B.person.arms[1].sh.rotation.x=2.6;}
   if(B.dying>0){
     B.dying-=dt;B.g.rotation.z+=dt*2.5;B.g.scale.multiplyScalar(1-dt*.7);burst(B.g.position.x,2+Math.random()*2,B.g.position.z,rand([0xfde047,0xf97316,0xffffff]),3);
-    if(B.dying<=0){endBoss();G.bossDone=true;G.bosses++;G.score+=1500;G.coins+=30;SFX.win();flash('#fde047');toast('বস হেরে গেছে! +১৫০০','BOSS BEATEN! +1500');say('boy',['বিজ্ঞান জিন্দাবাদ!','Science wins!']);G.inv=2;}
+    if(B.dying<=0){ring(B.g.position.x,2.5,B.g.position.z,0xfde047);burst(B.g.position.x,2.5,B.g.position.z,0xfde047,40);endBoss();G.bossDone=true;G.bosses++;G.score+=1500;G.coins+=30;SFX.win();flash('#fde047');toast('বস হেরে গেছে! +১৫০০','BOSS BEATEN! +1500');say('boy',['বিজ্ঞান জিন্দাবাদ!','Science wins!']);G.inv=2;G.nextRow=8;}
     return;
   }
   B.t-=dt;
-  if(B.t<=0&&B.shots<4){bossShoot();B.shots++;B.t=Math.max(1.5,2.3-G.loop*.3);}
-  if(B.shots>=4&&!G.shots.length&&B.t<=0){B.qT+=dt;if(B.qT>.5){B.qT=0;B.shots=0;askQuestion('boss');}}
+  if(B.t<=0&&B.shots<4&&!B.queue.length){bossShoot();B.shots++;B.t=Math.max(1.5,2.3-G.loop*.3);}
+  if(B.shots>=4&&!G.shots.length&&!B.queue.length&&B.t<=0){B.qT+=dt;if(B.qT>.5){B.qT=0;B.shots=0;askQuestion('boss');return;}}
+  // signature attack
+  B.sp-=dt;
+  if(B.sp<=0&&!B.queue.length&&B.shots<4){B.sp=B.hp<=2?8:12;B.queue=[...B.b.sp[2]];B.qd=.8;B.t=Math.max(B.t,4);toast('⚠ '+B.b.sp[0],'⚠ '+B.b.sp[1]);}
+  if(B.queue.length&&(B.qd-=dt)<=0){B.qd=.95;bossShoot(B.queue.shift());}
+  // books left over: restock so the meter can still be charged
+  if(G.ammo<1&&(B.book+=dt)>5){B.book=0;G.ammo=2;}
 }
 function bossAnswered(ok){
   const B=G.boss;if(!B)return;B.t=2.2;
-  if(ok){B.hp--;B.shake=1;SFX.zap();
+  if(ok){SFX.zap();G.ult=Math.min(100,G.ult+50);
     const g=new THREE.Group();mesh(sphG(.55),glow(0x67e8f9),0,0,0,g);mesh(torG(.85,.07),glow(0xfde047),0,0,0,g);addItem('bolt',g,G.lane,-1,1.4);g.position.x=G.x;
     say('boy',['নাও, জ্ঞানের আঘাত!','Take my knowledge attack!'],1.8);say('sir',B.b.hurt,2.4);
-    if(B.hp<=0){B.dying=1.8;clearThreats();}}
-  else{B.hearts--;SFX.hit();G.shake=.5;flash('#ff3b3b');say('sir',['ভুল! এই নাও!','Wrong! Take that!'],2);if(B.hearts<=0){bossHud();caught();return;}}
-  bossHud();
+    damage();}
+  else{say('sir',['ভুল! এই নাও!','Wrong! Take that!'],2);G.inv=0;loseHeart();}
 }
-
 /* ---------- update ---------- */
+const BOSS_AFTER=75;   // seconds of running in a world before its boss shows up
+const SPACE_AT=240;    // seconds of survival before the next portal leads to the spaceship stage
+const hazard=i=>i.kind==='obs'||i.kind==='villain'||i.kind==='spring';
+/* anything that has to leave early goes with a visible puff */
+function poof(it,color=0xffffff){const p=it.obj.position;burst(p.x,p.y+.8,p.z,color,7);ring(p.x,p.y+.8,p.z,color);removeItem(it);}
+function openPortal(){
+  const ni=nextW(),portal=true;
+  G.gate={ni,portal,g:makeGate(portal,WORLDS[ni]),z:-110};G.gate.g.position.z=-110;scene.add(G.gate.g);
+  for(let i=0;i<12;i++)addItem('coin',makeCoin(),0,-60-i*3,.9);
+  toast('পোর্টাল খুলছে!','A portal is opening!');SFX.portal();
+}
+function enterWorld(ni){
+  scene.remove(G.gate.g);G.gate=null;clearItems();clearThreats();
+  if(G.wi===SSLOT)G.lastSpace=G.time;
+  if(ni===SSLOT){G.resume=G.wi===RSLOT?(G.orig+1)%RSLOT:RSLOT;if(G.resume===0){G.loop++;G.score+=2000;}}
+  else if(ni===0&&G.wi!==SSLOT){G.loop++;G.score+=2000;}
+  setWorld(ni);G.inv=2;G.nextRow=30;G.chalkT=10;G.y=0;G.vy=0;
+  const n=WORLDS[ni];toast('নতুন জগৎ: '+n.bn,'New world: '+n.en);
+  if(n.ship){say('boy',['স্পেসশিপ! গুলি করতে 🔥 চেপে ধরো!','A spaceship! Hold 🔥 to fire!'],4);}
+  else if(n.space)say('boy',['স্পেসস্যুট! এখানে অভিকর্ষ কম!','A spacesuit! Gravity is weak here!'],3.5);
+}
+function updateWarp(dt){
+  const w=G.warp;w.t+=dt;const el2=$('warp');
+  el2.style.opacity=Math.max(0,Math.min(1,w.t<.4?w.t/.35:(1.2-w.t)/.5));
+  el2.style.transform=CALM?'none':'rotate('+w.t*260+'deg) scale('+(1+w.t*.5)+')';
+  if(!w.done&&w.t>=.45){w.done=true;enterWorld(w.ni);}
+  if(w.t>=1.2){G.warp=null;el2.style.opacity=0;}
+}
+function fire(){
+  if(state!=='run'||G.fireCd>0||G.warp)return;G.fireCd=.2;SFX.laser();
+  const lanes=G.pow.triple?[-1,0,1]:[null];
+  for(const l of lanes){const g=new THREE.Group();mesh(boxG(.14,.14,1.6),glow(0x67e8f9),0,0,0,g);mesh(boxG(.3,.3,1.9),glass(0x22d3ee,.35),0,0,0,g);
+    addItem('laser',g,G.lane,-1.5,shipAlt());g.position.x=l===null?G.x:l*LANE;}
+}
 function update(dt){
   const c=S.char,w=WORLDS[G.wi];
-  for(const k in G.pow){G.pow[k]-=dt;if(G.pow[k]<=0){delete G.pow[k];if(k==='jet'||k==='giant'||k==='ghost'){G.inv=2;items.filter(i=>i.kind==='obs'&&i.z>-30).forEach(removeItem);}}}
-  G.inv=Math.max(0,G.inv-dt);G.stumble=Math.max(0,G.stumble-dt);G.intro=Math.max(0,G.intro-dt);
-  G.speed=Math.min(c==='paide'?36:31,(c==='paide'?17:14)+G.dist*.006+G.loop*2);
+  G.time+=dt;
+  for(const k in G.pow){G.pow[k]-=dt;if(G.pow[k]<=0){delete G.pow[k];if(k==='jet'||k==='giant'||k==='ghost'){G.inv=2;items.filter(i=>i.kind==='obs'&&i.z>-18).forEach(i=>poof(i));}}}
+  G.inv=Math.max(0,G.inv-dt);G.stumble=Math.max(0,G.stumble-dt);G.intro=Math.max(0,G.intro-dt);G.fireCd=Math.max(0,G.fireCd-dt);
+  G.speed=Math.min(c==='paide'?34:29,(c==='paide'?17:14)+G.dist*.0035+G.loop*2);
+  if(w.ship)G.speed*=1.12;
   if(G.boss)G.speed=Math.min(G.speed,19);
-  const v=G.speed*(G.pow.slow?.6:1)*(G.pow.jet?1.4:1),dz=v*dt;
+  const v=G.speed*(G.pow.slow?.6:1)*(G.pow.jet?1.4:1),dz=v*dt;G.dz=dz;
   G.dist+=dz;G.score+=dz*(G.pow.double?2:1)*(c==='paide'?1.3:1);
   G.x+=(G.lane*LANE-G.x)*Math.min(1,dt*(c==='paide'?20:14));
   const wasAir=G.y>.05;
   if(G.pow.jet){G.y+=(4.6-G.y)*Math.min(1,dt*5);G.vy=0;}
-  else{G.vy-=w.g*dt;G.y=Math.max(0,G.y+G.vy*dt);if(G.y===0){G.vy=0;if(wasAir){G.squash=.18;G.flip=0;burst(G.x,.1,.2,0xd6d3d1,5);}}}
+  else{G.vy-=w.g*dt;G.y=Math.max(0,G.y+G.vy*dt);if(G.y===0){G.vy=0;if(wasAir){G.squash=.18;G.flip=0;if(!w.ship)burst(G.x,.1,.2,0xd6d3d1,8);}}}
   G.slide=Math.max(0,G.slide-dt);
+  if(G.firing&&w.ship)fire();
 
-  // world progression: run, fight the boss, pass the gate
-  const run=G.dist-G.worldStart;
-  if(!G.boss&&!G.gate){
-    if(run>WORLD_LEN&&w.boss!=null&&!G.bossDone)startBoss();
-    else if(run>WORLD_LEN){
-      const ni=(G.wi+1)%WORLDS.length,portal=!!(WORLDS[ni].space||w.space);
-      G.gate={ni,portal,g:makeGate(portal,WORLDS[ni]),z:-90};G.gate.g.position.z=-90;scene.add(G.gate.g);
-      items.filter(i=>i.z<-20&&i.kind!=='coin').forEach(removeItem);
-      if(portal){toast('পোর্টাল খুলছে!','A portal is opening!');SFX.portal();}
-    }
+  // world progression: run, then the boss, then a portal
+  if(G.warp){updateWarp(dt);if(!G.warp||G.warp.done===false)return;}
+  if(!G.boss&&!G.gate&&!G.warp){
+    if(!G.bossDone)G.worldT+=dt;
+    // hazards stop spawning first, so nothing has to vanish when the boss or portal arrives
+    if((G.bossDone||G.worldT>=BOSS_AFTER)&&!items.some(hazard)&&!G.pow.jet&&!G.chalk){if(G.bossDone)openPortal();else startBoss();}
   }
   if(G.gate){
-    G.gate.z+=dz;G.gate.g.position.z=G.gate.z;if(G.gate.g.userData.spin)G.gate.g.userData.spin.rotation.z+=dt*3;
-    if(G.gate.z>0){
-      const {ni,portal,g}=G.gate;scene.remove(g);G.gate=null;clearItems();clearThreats();if(ni===0){G.loop++;G.score+=2000;}
-      setWorld(ni);G.inv=2;G.nextRow=30;G.chalkT=10;
-      const n=WORLDS[ni];flash(portal?'#c084fc':'#ffffff');portal?SFX.portal():SFX.power();toast('নতুন জগৎ: '+n.bn,'New world: '+n.en);
-      if(n.space)say('boy',['স্পেসস্যুট! এখানে অভিকর্ষ কম!','A spacesuit! Gravity is weak here!'],3.5);
-    }
+    G.gate.z+=dz;G.gate.g.position.z=G.gate.z;if(G.gate.g.userData.spin){G.gate.g.userData.spin.rotation.z+=dt*3;G.gate.g.userData.spin.scale.setScalar(1+Math.sin(T*8)*.04);}
+    if(G.gate.z>-5&&!G.warp){G.warp={t:0,ni:G.gate.ni,done:false};G.inv=3;SFX.portal();}
   }
+  const calm=G.bossDone||G.worldT>=BOSS_AFTER||G.gate||G.warp;
   G.nextRow-=dz;
   if(G.nextRow<=0){
-    if(G.boss){if(Math.random()<.5){const l=rand([-1,0,1]);for(let i=0;i<3;i++)addItem('coin',makeCoin(),l,-70-i*2,.9);}else if(Math.random()<.3){const k=rand(['shield','magnet','double']);addItem('power',makePower(k),rand([-1,0,1]),-70,1.2,{k});}G.nextRow=20;}
-    else if(!G.gate){spawnRow(-100);G.nextRow=11+G.speed*.42+Math.random()*3;}
-    else G.nextRow=10;
+    if(G.boss){if(Math.random()<.45){const l=rand([-1,0,1]);for(let i=0;i<3;i++)addItem('coin',makeCoin(),l,-70-i*2,.9);}else if(Math.random()<.6){const k=rand(w.ship?['shield','double','triple']:['shield','magnet','double','giant']);addItem('power',makePower(k),rand([-1,0,1]),-70,1.2,{k});}G.nextRow=20;}
+    else if(calm){if(!G.gate&&!G.warp){const l=rand([-1,0,1]);for(let i=0;i<5;i++)addItem('coin',makeCoin(),l,-90-i*2,.9);}G.nextRow=14;}
+    else{spawnRow(-100);G.nextRow=(11+G.speed*.42+Math.random()*3)*(1-(lvl()-1)*.05);}
   }
-  G.talkT-=dt;if(G.talkT<=0&&!G.boss){G.talkT=6+Math.random()*5;const who=Math.random()<.55?'sir':'boy';say(who,rand(LINES[who]));}
+  G.talkT-=dt;if(G.talkT<=0&&!G.boss&&!w.ship){G.talkT=6+Math.random()*5;const who=Math.random()<.55?'sir':'boy';say(who,rand(LINES[who]));}
 
   // teacher's chalk: warning first, then a throw into the warned lane
-  if(!G.boss&&!G.gate){
+  if(!G.boss&&!calm&&!w.ship){
     G.chalkT-=dt;
     if(G.chalkT<=0&&!G.chalk&&!G.pow.jet){
       const m=warnStrip(G.lane*LANE,1.9);G.chalk={lane:G.lane,t:1.3,warn:m,obj:null};toast('চক আসছে! সরে যাও বা স্লাইড দাও','Chalk! Move or slide');SFX.tick();
@@ -774,16 +917,28 @@ function update(dt){
     }
   }
   if(G.boss){updateBoss(dt);if(state!=='run')return;}
+  const u=$('ultBtn');u.hidden=!G.boss;if(G.boss){u.disabled=G.ult<100;u.textContent='⚡ '+G.ult+'%';}
   if(G.shots.length){updateShots(dt);if(state!=='run')return;}
 
   for(let i=items.length-1;i>=0;i--){
     const it=items[i];if(!it)continue;
+    if(it.kind==='laser'){
+      const before=it.z;it.z-=75*dt;it.obj.position.z=it.z;
+      if(G.boss&&!G.boss.dying&&it.z<G.boss.g.position.z+1){G.ult=Math.min(100,G.ult+3);G.boss.shake=.15;burst(it.obj.position.x,it.obj.position.y,G.boss.g.position.z+1,0x67e8f9,3);removeItem(it);continue;}
+      const target=items.find(o=>(o.kind==='villain'||(o.kind==='obs'&&o.type!=='high'))&&o.z+o.len/2+.8>=it.z&&o.z-o.len/2-.8<=before&&Math.abs(o.obj.position.x-it.obj.position.x)<1.2);
+      if(target){const p=target.obj.position;target.shotHp=(target.shotHp??(WORLDS[G.wi].ship&&target.type==='full'?2:1))-1;burst(p.x,1.2,target.z,0xfbbf24,6);removeItem(it);
+        if(target.shotHp<=0){const pts=target.kind==='villain'?250:target.type==='full'?100:60;G.score+=pts;popup('+'+pts,p.x,2,target.z);burst(p.x,1.2,target.z,0xf97316,18);ring(p.x,1.2,target.z,0xfde047);removeItem(target);SFX.hit();}}
+      else if(it.z<-70)removeItem(it);
+      continue;
+    }
     if(it.kind==='throw'||it.kind==='bolt'){
       it.z-=38*dt;it.obj.position.z=it.z;it.obj.rotation.x+=dt*12;it.obj.rotation.y+=dt*9;
       if(it.kind==='bolt'){const B=G.boss;if(B){it.obj.position.x+=(B.g.position.x-it.obj.position.x)*Math.min(1,dt*7);it.obj.position.y+=(2.4-it.obj.position.y)*Math.min(1,dt*5);burst(it.obj.position.x,it.obj.position.y,it.z,0x67e8f9,1);}
-          if(!B||it.z<B.g.position.z+.5){burst(it.obj.position.x,2.4,it.z,0xfde047,30);G.shake=.4;removeItem(it);}continue;}
+          if(!B||it.z<B.g.position.z+.5){burst(it.obj.position.x,2.4,it.z,0xfde047,30);ring(it.obj.position.x,2.4,it.z,0x67e8f9);G.shake=.4;removeItem(it);}continue;}
+      // books do not damage a boss (only answers do); they stagger it and charge the meter
+      if(G.boss&&!G.boss.dying&&it.z<G.boss.g.position.z+1){G.ult=Math.min(100,G.ult+15);G.boss.shake=.4;burst(it.obj.position.x,2,it.z,0x60a5fa,12);removeItem(it);continue;}
       const target=items.find(o=>(o.kind==='villain'||(o.kind==='obs'&&o.type==='low'))&&Math.abs(o.z-it.z)<1.4&&Math.abs(o.obj.position.x-it.obj.position.x)<1.2);
-      if(target){const villain=target.kind==='villain';burst(target.obj.position.x,1,target.z,villain?0xc084fc:0xfbbf24,18);removeItem(target);removeItem(it);G.score+=villain?250:60;SFX.hit();if(villain)toast('ভিলেন কুপোকাত! +২৫০','Villain down! +250');}
+      if(target){const villain=target.kind==='villain';burst(target.obj.position.x,1,target.z,villain?0xc084fc:0xfbbf24,18);popup(villain?'+250':'+60',target.obj.position.x,2,target.z);removeItem(target);removeItem(it);G.score+=villain?250:60;SFX.hit();if(villain)toast('ভিলেন কুপোকাত! +২৫০','Villain down! +250');}
       else if(it.z<-60)removeItem(it);
       continue;
     }
@@ -791,6 +946,7 @@ function update(dt){
     if(it.z>10){removeItem(it);continue;}
     if(it.obj.userData.roll)it.obj.userData.roll.rotation.x+=dt*10;
     if(it.kind==='obs'){
+      if(it.obj.userData.spinY)it.obj.userData.spinY.rotation.y+=dt*1.6;
       const half=it.len/2+.3;
       if(Math.abs(it.z)<half&&Math.abs(G.x-it.lane*LANE)<1.15){
         const over=it.type==='low'?G.y>.75:it.type==='full'?G.y>2.4:G.y>2.7;
@@ -810,16 +966,18 @@ function update(dt){
         removeItem(it);SFX.boss();say('sir',['ভিলেন পথ আটকেছে!','A villain blocks your way!'],1.5);askQuestion('villain');return;
       }
     }else if(it.kind==='spring'){
-      if(Math.abs(it.z)<.8&&Math.abs(G.x-it.lane*LANE)<1&&G.y<.3){G.vy=Math.sqrt(2*w.g*4.8);G.y=.31;G.flip=Math.PI*4;SFX.jump();SFX.power();burst(G.x,.3,0,0xf43f5e,12);}
+      if(Math.abs(it.z)<.8&&Math.abs(G.x-it.lane*LANE)<1&&G.y<.3){G.vy=Math.sqrt(2*w.g*4.8);G.y=.31;G.flip=Math.PI*4;SFX.jump();SFX.power();burst(G.x,.3,0,0xf43f5e,12);ring(G.x,.5,0,0xf43f5e);}
     }else{
       it.obj.rotation.y+=dt*3.5;
-      if(it.kind==='coin'&&G.pow.magnet&&it.z>-16){const k=Math.min(1,dt*11);it.obj.position.x+=(G.x-it.obj.position.x)*k;it.obj.position.y+=(G.y+1-it.obj.position.y)*k;it.z+=(0-it.z)*k*.5;}
+      if(it.kind==='coin'){it.obj.position.y=it.y+Math.sin(T*6+it.z*.6)*.08;}
+      if(it.kind==='power'){it.obj.scale.setScalar(1.15+Math.sin(T*7)*.12);}
+      if(it.kind==='coin'&&G.pow.magnet&&it.z>-16){const k=Math.min(1,dt*11);it.obj.position.x+=(G.x-it.obj.position.x)*k;it.y+=(G.y+1-it.y)*k;it.obj.position.y=it.y;it.z+=(0-it.z)*k*.5;}
       const p=it.obj.position;
       if(Math.abs(it.z)<.9&&Math.abs(p.x-G.x)<1&&Math.abs(p.y-(G.y+(G.slide>0?.4:1)))<1.35){
         removeItem(it);
         if(it.kind==='coin'){G.coins+=1;G.score+=10;SFX.coin();burst(p.x,p.y,0,0xffc93c,4);}
-        else if(it.kind==='ammo'){G.ammo+=3;SFX.power();toast('+৩টি বই ছোড়ার জন্য','+3 books to throw');}
-        else if(it.kind==='power'){const k=it.k,P=POWERS[k];G.pow[k]=P.t;if(k==='jet'||k==='giant')G.inv=1;SFX.power();burst(p.x,p.y,0,P.c,18);toast(P.bn+'!',P.en+'!');if(k==='jet')items.filter(q=>q.kind==='coin').forEach(removeItem);}
+        else if(it.kind==='ammo'){G.ammo+=3;SFX.power();ring(p.x,p.y,0,0x60a5fa);toast('+৩টি বই ছোড়ার জন্য','+3 books to throw');}
+        else if(it.kind==='power'){const k=it.k,P=POWERS[k];G.pow[k]=P.t;if(k==='jet'||k==='giant')G.inv=1;SFX.power();burst(p.x,p.y,0,P.c,18);ring(p.x,p.y,0,P.c);flash('#'+P.c.toString(16).padStart(6,'0'));toast(P.bn+'!',P.en+'!');if(k==='jet')items.filter(q=>q.kind==='coin').forEach(removeItem);}
         else{SFX.power();askQuestion('bonus');return;}
       }
     }
@@ -834,11 +992,14 @@ function frame(now){
   T+=dt;
   if(state==='run')update(dt);
   const running=state==='run',wg=worldGroups[G?G.wi:0];
-  if(running){const v=G.speed*(G.pow.slow?.6:1)*dt;wg.segs.forEach(o=>{o.position.z+=v;if(o.position.z>22)o.position.z-=NSEG*SEG;});dashes.forEach(o=>{o.position.z+=v;if(o.position.z>8)o.position.z-=154;});}
+  if(running){const v=G.dz;wg.segs.forEach(o=>{o.position.z+=v;if(o.position.z>22)o.position.z-=NSEG*SEG;});dashes.forEach(o=>{o.position.z+=v;if(o.position.z>8)o.position.z-=154;});}
+  ambient(dt,running?G.speed:4);
+  CURVE.value.x=CALM?0:Math.sin(T*.11)*.0009*(G?1:0);
   spinners.forEach((s,i)=>{s.rotation.y+=dt*(1+i%3*.4);});
-  for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.v.y-=14*dt;p.m.position.addScaledVector(p.v,dt);if(p.life<=0){scene.remove(p.m);particles.splice(i,1);}}
+  for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.v.y-=14*dt;p.m.position.addScaledVector(p.v,dt);p.m.scale.setScalar(Math.max(.01,p.life/.6));if(p.ring){p.m.scale.setScalar(1+(.4-p.life)*9);p.m.material.opacity=Math.max(0,p.life/.4);p.v.y=0;}if(p.life<=0){scene.remove(p.m);particles.splice(i,1);}}
 
   if(state==='menu'||state==='over'){
+    ship.visible=false;speedLines(0);
     ghostHero(false);hero.root.visible=true;hero.root.scale.setScalar(1);hero.root.position.set(0,0,0);hero.root.rotation.set(0,Math.PI+(state==='menu'?Math.sin(T*.6)*.45:0),0);
     animate(hero,T*9,state==='over'?'caught':S.char==='greentea'?'flex':'dance');
     teacher.root.visible=true;teacher.root.position.set(state==='menu'?2.1:1.1,0,state==='menu'?-4:-.6);teacher.root.rotation.y=Math.PI;animate(teacher,T*5,state==='menu'?'dance':'caught');
@@ -862,7 +1023,7 @@ function frame(now){
     const tz=state==='caught'?1.5:near?3.2:11;
     teacher.root.position.z+=(tz-teacher.root.position.z)*Math.min(1,dt*3);
     teacher.root.position.x+=((G.x+(state==='caught'?.9:1.3*(G.x>.5?-1:1)))-teacher.root.position.x)*Math.min(1,dt*5);
-    teacher.root.position.y=0;teacher.root.rotation.y=0;teacher.root.visible=!G.boss&&teacher.root.position.z<6.5;
+    teacher.root.position.y=0;teacher.root.rotation.y=0;teacher.root.visible=!G.boss&&!WORLDS[G.wi].ship&&teacher.root.position.z<6.5;
     animate(teacher,G.dist*.75,state==='run'?'run':'caught');
     shadow.position.set(G.x,.02,0);shadow.scale.setScalar(Math.max(.4,1-G.y*.12)*sc);
     bubble.visible=!!P.shield;bubble.position.set(G.x,G.y+1,0);bubble.scale.setScalar(sc*(1+Math.sin(T*6)*.04));
@@ -873,6 +1034,10 @@ function frame(now){
     if(state==='caught')camera.position.set(G.x+sh,3.6,6.4);
     camera.lookAt(G.x*.45,1.3+G.y*.45,-6);
     if(state==='caught'){G.caughtT-=dt;if(G.caughtT<=0)askQuestion('revive');}
+    if(WORLDS[G.wi].ship)shipPose(dt);else ship.visible=false;
+    const fast=running&&(P.jet||WORLDS[G.wi].ship),fov=(camera.aspect<.75?74:62)+(fast?12:running?Math.max(0,G.speed-18)*.45:0);
+    camera.fov+=(fov-camera.fov)*Math.min(1,dt*4);camera.updateProjectionMatrix();
+    speedLines(running?(fast?1:Math.max(0,(G.speed-21)/14)):0);
     hud();
   }
   placeTalk(dt);
@@ -880,8 +1045,9 @@ function frame(now){
 }
 let hudT='';
 function hud(){
-  $('score').textContent=Math.floor(G.score);$('coins').textContent='🪙 '+G.coins;$('dist').textContent=Math.floor(G.dist)+' m';
-  $('throwBtn').textContent='📘 '+G.ammo;$('wname').textContent=L(WORLDS[G.wi].bn,WORLDS[G.wi].en);
+  $('score').textContent=Math.floor(G.score);const coinText='🪙 '+G.coins;if($('coins').textContent!==coinText){$('coins').textContent=coinText;restart($('coins'),'bump');}
+  const hp='❤'.repeat(Math.max(0,G.hp))+'🖤'.repeat(3-Math.max(0,G.hp));if($('hp').textContent!==hp){if($('hp').textContent.split('❤').length-1>G.hp)restart($('hp'),'lost');$('hp').textContent=hp;}$('dist').textContent=Math.floor(G.dist)+' m';
+  $('throwBtn').textContent=WORLDS[G.wi].ship?'🔥 FIRE':'📘 '+G.ammo;$('wname').textContent=L(WORLDS[G.wi].bn,WORLDS[G.wi].en);
   const list=Object.entries(G.pow).map(([k,t])=>[L(POWERS[k].bn,POWERS[k].en),Math.ceil(t/POWERS[k].t*20)*5]);
   const sig=JSON.stringify(list);if(sig===hudT)return;hudT=sig;
   $('pw').replaceChildren(...list.map(([n,p])=>{const d=el('div',null,n),i=el('i');i.style.width=p+'%';d.append(i);return d;}));
@@ -903,10 +1069,10 @@ function closeSheet(){$('sheet').hidden=true;}
 const playerKey=()=>(S.profile.name+'|'+S.profile.school).toLowerCase();
 function showProfile(first){
   state='menu';
-  const p=S.profile||{name:S.name||'',cls:'',school:'',fav:'phy'};
+  const p=S.profile||{name:S.name||'',cls:'',school:'',fav:'fact'};
   const name=el('input',{id:'fname',maxLength:24,value:p.name,autocomplete:'off'}),school=el('input',{id:'fschool',maxLength:40,value:p.school});
   const cls=el('select',{id:'fcls'},...['4','5','6','7','8','9','10','11','12'].map(v=>el('option',{value:v},L('শ্রেণি ','Class ')+v)),el('option',{value:'other'},L('অন্যান্য','Other')));cls.value=p.cls||'8';
-  const fav=el('select',{id:'ffav'},...Object.entries(SUB).map(([k,v])=>el('option',{value:k},L(...v))));fav.value=p.fav;
+  const fav=el('select',{id:'ffav'},...Object.entries(SUB).filter(([k])=>k!=='math').map(([k,v])=>el('option',{value:k},L(...v))));fav.value=p.fav==='math'?'fact':p.fav;
   const msg=el('p',{class:'note',role:'status'});
   const done=()=>{
     if(!name.value.trim()){msg.textContent=L('তোমার নাম লেখো।','Please type your name.');name.focus();return;}
@@ -961,7 +1127,7 @@ function showMenu(){
 }
 function showHelp(){
   const rows=[['⬅ ➡','সোয়াইপ বা অ্যারো: লেন বদলাও','Swipe or arrows: change lane'],['⬆','লাফ দিয়ে বেঞ্চ পার হও','Jump over benches'],['⬇','স্লাইড দিয়ে ব্যানারের নিচ দিয়ে যাও','Slide under banners'],
-   ['🚌','বাস ও গাড়ি থেকে সরে যাও','Steer around buses and carts'],['🖍','লাল দাগ মানে স্যার চক ছুড়বেন','A red strip means Sir is about to throw chalk'],['📒','সোনালি বই: বোনাস প্রশ্ন','Golden book: bonus question'],['📘','বই ছোড়ো (F চাপো) ভিলেন ও বেঞ্চ সরাতে','Throw books (press F) to clear villains and benches'],['👾','ভিলেনে ধাক্কা লাগলে প্রশ্ন-যুদ্ধ','Run into a villain and you get a question duel'],['👹','বসের আক্রমণ এড়াও, প্রশ্নের উত্তরে পাল্টা আঘাত করো','Dodge boss attacks, then strike back with correct answers'],['🌀','অনেক দূর গেলে পোর্টাল: চাঁদ ও মঙ্গল','Run far and a portal takes you to the Moon and Mars'],['❓','ধরা পড়লে সঠিক উত্তর দিয়ে আবার দৌড়াও','Caught? Answer correctly to run again']];
+   ['🚌','বাস ও গাড়ি থেকে সরে যাও','Steer around buses and carts'],['🖍','লাল দাগ মানে স্যার চক ছুড়বেন','A red strip means Sir is about to throw chalk'],['📒','সোনালি বই: বোনাস প্রশ্ন','Golden book: bonus question'],['📘','বই ছোড়ো (F চাপো) ভিলেন ও বেঞ্চ সরাতে','Throw books (press F) to clear villains and benches'],['👾','ভিলেনে ধাক্কা লাগলে প্রশ্ন-যুদ্ধ','Run into a villain and you get a question duel'],['❤','তোমার ৩টি জীবন। নতুন জগতে আবার ভরে যায়','You have 3 HP. It refills in each new world'],['👹','বসের আক্রমণ এড়াও। ১টি সঠিক উত্তর = ১টি আঘাত (৩-৫টি লাগবে)','Dodge boss attacks. 1 correct answer = 1 hit (bosses need 3 to 5)'],['⚡','মিটার ভরলে সাথে সাথে আক্রমণের প্রশ্ন (Q চাপো)','Full meter: get an attack question at once (press Q)'],['🌀','বস হারালে পোর্টাল খোলে: নতুন নতুন জগৎ, চাঁদ ও মঙ্গল','Beat the boss to open a portal: new worlds, the Moon and Mars'],['🚀','অনেকক্ষণ টিকলে স্পেসশিপ! 🔥 বা F চেপে গুলি করো, সোয়াইপে এড়াও','Survive long enough to fly a spaceship! Hold 🔥 or F to fire, swipe to dodge'],['❓','ধরা পড়লে সঠিক উত্তর দিয়ে আবার দৌড়াও','Caught? Answer correctly to run again']];
   sheet([el('h2',null,L('কীভাবে খেলবে','How to play')),el('table',null,...rows.map(r=>el('tr',null,el('td',null,r[0]),el('td',null,two(r[1],r[2]))))),
     el('p',{class:'note'},L('পাওয়ার-আপ: ','Power-ups: ')+Object.values(POWERS).map(p=>L(p.bn,p.en)).join(', ')),el('div',{class:'row'},btn(L('ঠিক আছে','OK'),showMenu,'big'))],'center');
 }
@@ -1040,7 +1206,7 @@ function askQuestion(kind){
       else if(kind==='villain')countdown(()=>{if(ok){burst(G.x,1.2,-2,0xc084fc,30);SFX.zap();G.flip=Math.PI*2;G.vy=8;G.y=.1;say('boy',['হাহা! সহজ ছিল!','Ha! That was easy!'],1.5);}else{G.inv=1;stumble();}});
       else if(kind==='boss')countdown(()=>bossAnswered(ok));
       else if(ok){G.revives++;items.filter(it=>(it.kind==='obs'||it.kind==='villain')&&it.z>-35).forEach(removeItem);clearThreats();
-        if(G.boss){G.boss.hearts=3;G.boss.t=2.5;bossHud();}
+        G.hp=3;if(G.boss){G.boss.t=2.5;bossHud();}
         G.chalkT=12;G.inv=2.5;G.stumble=0;G.y=0;G.vy=0;G.slide=0;G.prev=G.lane;countdown(()=>toast('পালাও!','Run!'));}
       else gameOver();
     },'big')));
@@ -1060,6 +1226,7 @@ function askQuestion(kind){
 
 /* ---------- report card ---------- */
 function gameOver(){
+  $('warp').style.opacity=0;$('banner').classList.remove('on');if(G){G.warp=null;G.firing=false;}
   clearInterval(quizTimer);clearTimeout(countTimer);$('count').hidden=true;$('hud').hidden=true;
   if(!G||G.done)return showMenu();
   G.done=true;
@@ -1067,7 +1234,7 @@ function gameOver(){
   G.coins+=bonus;S.coins+=G.coins;
   const isBest=G.score>G.best;S.best=Math.max(S.best,Math.floor(G.score));save();
   clearItems();clearThreats();endBoss();if(G.gate){scene.remove(G.gate.g);G.gate=null;}
-  const t=S.stats;t.runs++;t.dist+=G.dist;t.coins+=G.coins;t.correct+=G.q.filter(a=>a.ok).length;t.boss+=G.bosses;t.worlds=Math.max(t.worlds,G.loop?6:G.wi+1);
+  const t=S.stats;t.runs++;t.dist+=G.dist;t.coins+=G.coins;t.correct+=G.q.filter(a=>a.ok).length;t.boss+=G.bosses;t.worlds=Math.max(t.worlds,G.loop?6:G.far);
   G.reward=claimMissions();S.bests[playerKey()]=S.best;save();
   state='over';showReport(isBest);
 }
@@ -1075,7 +1242,7 @@ function snapshotHero(){
   // portrait of the runner for the report card
   const s=new THREE.Scene(),cam=new THREE.PerspectiveCamera(35,1,.1,20),parent=hero.root.parent;
   s.add(new THREE.HemisphereLight(0xffffff,0x667766,1));
-  s.add(hero.root);hero.root.visible=true;hero.root.position.set(0,0,0);hero.root.rotation.y=Math.PI-.35;animate(hero,0,'dance');
+  s.add(hero.root);hero.root.visible=true;hero.root.scale.setScalar(1);hero.root.position.set(0,0,0);hero.root.rotation.set(0,Math.PI-.35,0);animate(hero,0,'dance');
   cam.position.set(0,1.4,4.3);cam.lookAt(0,1.1,0);
   const size=renderer.getSize(new THREE.Vector2()),pr=renderer.getPixelRatio();
   renderer.setPixelRatio(1);renderer.setSize(400,400,false);renderer.setClearColor(0x7fd4ff,1);renderer.render(s,cam);
@@ -1100,7 +1267,7 @@ function drawReport(run,portrait,name){
   [[run.dist+' m',L('দূরত্ব','Distance')],[String(run.coins),L('কয়েন','Coins')],[run.right+' / '+run.total,L('সঠিক উত্তর','Correct answers')]].forEach(([v,l],i)=>{
     const px=70+i*320;box(px,660,300,170,'#14213d');txt(v,px+150,750,64,'#ffc93c','center',270);txt(l,px+150,802,28,'#fff8e7','center',270,700);});
   txt(L('বিষয়ভিত্তিক ফল','Results by subject'),70,900,40,'#14213d','left');
-  Object.keys(SUB).forEach((k,i)=>{const s=run.subs[k]||[0,0],py=950+i*62;
+  Object.keys(SUB).filter(k=>k!=='math'||run.subs.math).forEach((k,i)=>{const s=run.subs[k]||[0,0],py=945+i*(run.subs.math?52:62);
     txt(L(...SUB[k]),70,py+26,30,'#14213d','left',420,700);box(520,py,360,32,'#e2e8f0',16);
     if(s[0])box(520,py,Math.max(32,360*s[0]/s[1]),32,'#2ec4a6',16);txt(s[0]+' / '+s[1],1010,py+28,34,'#14213d','right');});
   const pct=run.total?run.right/run.total:null;
@@ -1169,32 +1336,134 @@ const ui=document.createElement('style');ui.textContent='#lock{position:fixed;in
 const wrap=(f,make)=>make(f);
 const R=(a,b,r=Math.random)=>a+Math.floor(r()*(b-a+1));
 
-/* random worlds: 4 billion seeds */
-const RSLOT=WORLDS.length;
-const ADJ=[['রহস্যময়','Mystic'],['বরফ','Frozen'],['আগুন','Blazing'],['স্ফটিক','Crystal'],['নিয়ন','Neon'],['ভুতুড়ে','Haunted'],['সোনালি','Golden'],['ঝড়ো','Stormy'],['বিষাক্ত','Toxic'],['ভাসমান','Floating']];
-const NOUN=[['জঙ্গল','Jungle'],['মরুভূমি','Desert'],['শহর','City'],['গ্রহ','Planet'],['লাইব্রেরি','Library'],['সাগরতল','Ocean'],['পাহাড়','Peaks'],['কারখানা','Factory']];
+/* ---------- random worlds: ten hand-made themes, shuffled, each with its own scenery, obstacles and boss ---------- */
+const RSLOT=WORLDS.length,SSLOT=RSLOT+1;
+const Q=Math.random,rr=(a,b)=>a+Q()*(b-a),pick=a=>a[Q()*a.length|0];
+const ball=(g,c,x,y,z,sx,sy=sx,sz=sx)=>{const m=mesh(sphG(1),c,x,y,z,g);m.scale.set(sx,sy,sz);return m;};
+const block=(g,c,x,y,z,sx,sy,sz)=>{const m=mesh(boxG(1,1,1),c,x,y,z,g);m.scale.set(sx,sy,sz);return m;};
+const rod=(g,c,x,y,z,r,h)=>{const m=mesh(cylG(1,1,1),c,x,y,z,g);m.scale.set(r,h,r);return m;};
+const cone=(g,c,x,y,z,r,h)=>{const m=mesh(cylG(0,1,1,10),c,x,y,z,g);m.scale.set(r,h,r);return m;};
+const hoop=(g,c,x,y,z,r)=>{const m=mesh(torG(1,.16),c,x,y,z,g);m.scale.setScalar(r);return m;};
+const posts=(g,c)=>{for(const s of[-1,1])rod(g,c,s*.98,1.3,0,.08,2.6);};
+/* side(group, side, index) draws 14 m of scenery; low = jump over; high = slide under; full = go around */
+const THEMES=[
+ {bn:'গহীন জঙ্গল',en:'Deep Jungle',sky:[0x1f6f50,0xb7e4a8],ground:0x2d5a27,road:0x7a5c36,edge:0x84cc16,boss:6,vc:0x65a30d,rc:0x78350f,amb:['leaf',0x86efac],
+  side(g,s,i){for(let k=0;k<3;k++){const x=s*rr(5.5,11),z=rr(-7,7),h=rr(4,8);rod(g,0x6b4423,x,h/2,z,.3,h);for(let j=0;j<3;j++)ball(g,pick([0x166534,0x22c55e,0x15803d]),x+rr(-1,1),h+rr(-.5,1),z+rr(-1,1),rr(1,1.9),rr(.7,1.1));}
+    for(let k=0;k<4;k++)cone(g,0x4ade80,s*rr(4.4,5.6),.5,rr(-7,7),.3,rr(.6,1.3));rod(g,0x3f6212,s*5,5,rr(-5,5),.05,rr(2,5));if(i%3===0){ball(g,0xf472b6,s*4.7,1.1,0,.35);rod(g,0x15803d,s*4.7,.5,0,.07,1);}},
+  low(g){rod(g,0x78350f,0,.45,0,.4,1.9).rotation.z=Math.PI/2;for(const s of[-1,1])ball(g,0xd6a35c,s*.96,.45,0,.04,.4,.4);ball(g,0x22c55e,.3,.9,0,.3,.14,.3);},
+  high(g){posts(g,0x6b4423);for(let k=0;k<9;k++){ball(g,0x166534,-.95+k*.24,1.9+(k%2)*.15,0,.28,.45,.25);rod(g,0x4ade80,-.95+k*.24,1.45,0,.04,.6);}},
+  full(g,l){ball(g,0x57534e,0,1.2,0,.98,1.4,l*.45);ball(g,0x4d7c0f,0,2.35,0,.75,.35,l*.35);}},
+ {bn:'তপ্ত মরুভূমি',en:'Golden Desert',sky:[0x3b82c4,0xfde6b0],ground:0xe3b866,road:0xc4904a,edge:0x92400e,boss:7,vc:0xd97706,rc:0xa16207,amb:['dust',0xfde68a],
+  side(g,s,i){ball(g,0xd9a854,s*rr(11,18),0,rr(-5,5),rr(4,7),rr(1,2.6),6);if(i%3===0){const x=s*rr(9,13),h=rr(4,8);const p=mesh(cylG(0,1,1,4),0xc08a3e,x,h/2,0,g);p.scale.set(h*.8,h,h*.8);}
+    else{const x=s*rr(5,8),h=rr(2,4);rod(g,0x2f7d32,x,h/2,0,.35,h);ball(g,0x2f7d32,x,h,0,.35);for(const t of[-1,1]){rod(g,0x2f7d32,x+t*.55,h*.55,0,.18,.9).rotation.z=Math.PI/2;rod(g,0x2f7d32,x+t*.95,h*.55+.5,0,.2,1.1);}}
+    if(i%4===1){ball(g,0xf5f5f4,s*4.8,.35,4,.4,.3,.35);for(const t of[-1,1])cone(g,0xf5f5f4,s*4.8+t*.45,.6,4,.1,.6).rotation.z=-t*.9;}},
+  low(g){for(let k=-1;k<2;k++){rod(g,0xb45309,k*.6,.35,0,.28,.7);ball(g,0x92400e,k*.6,.7,0,.28,.1,.28);}},
+  high(g){posts(g,0x92400e);block(g,0xd9a854,0,1.85,0,2.1,.75,.4);for(let k=-2;k<3;k++)block(g,0x7c2d12,k*.38,1.85,.22,.14,.45,.02);},
+  full(g,l){block(g,0xc08a3e,0,.75,0,1.9,1.5,l);block(g,0xd9a854,0,1.85,0,1.4,.7,l*.75);block(g,0xfbbf24,0,2.4,0,.9,.4,l*.5);}},
+ {bn:'বরফ রাজ্য',en:'Frozen Kingdom',sky:[0x1e3a8a,0xdbeafe],ground:0xf1f5f9,road:0x93c5fd,edge:0x38bdf8,boss:8,vc:0x38bdf8,rc:0xe0f2fe,amb:['snow',0xffffff],
+  side(g,s,i){ball(g,0xffffff,s*rr(5,7),0,rr(-6,6),rr(1,2),rr(.5,1),2);for(let k=0;k<2;k++){const x=s*rr(7,12),z=rr(-7,7),h=rr(3,6);for(let j=0;j<3;j++){cone(g,0x1e6f5c,x,1+j*h*.22,z,1.5-j*.35,h*.4);cone(g,0xffffff,x,1.35+j*h*.22,z,.8-j*.2,h*.18);}}
+    const c=mesh(cylG(0,1,1,5),glass(0x7dd3fc,.75),s*rr(13,16),3,rr(-4,4),g);c.scale.set(2,rr(5,10),2);
+    if(i%4===0){ball(g,0xffffff,s*5,.6,2,.6);ball(g,0xffffff,s*5,1.45,2,.4);cone(g,0xf97316,s*4.6,1.45,2,.08,.4).rotation.z=s*Math.PI/2;}},
+  low(g){for(let k=-2;k<3;k++)cone(g,glow(0xbae6fd),k*.4,.4,0,.24,.8-Math.abs(k)*.08);},
+  high(g){posts(g,0x60a5fa);block(g,0xdbeafe,0,2.15,0,2,.35,.4);for(let k=-3;k<4;k++)cone(g,glow(0x7dd3fc),k*.28,1.65,0,.13,.7-(k&1)*.2).rotation.x=Math.PI;},
+  full(g,l){block(g,glass(0x93c5fd,.8),0,1.2,0,1.85,2.4,l);ball(g,0xffffff,0,2.45,0,1,.3,l*.55);block(g,0x1e3a8a,0,1,0,.7,1.1,l*.5);}},
+ {bn:'আগ্নেয়গিরি',en:'Volcano Valley',sky:[0x1a0505,0xc2410c],ground:0x2a1410,road:0x44302b,edge:0xf97316,boss:9,vc:0xdc2626,rc:0x7c2d12,amb:['ember',0xfb923c],
+  side(g,s,i){block(g,glow(i%2?0xf97316:0xea580c),s*6.5,.03,0,3,.05,14);for(let k=0;k<3;k++){const m=mesh(rockG(1),0x292524,s*rr(8.5,11),rr(0,1),rr(-7,7),g);m.scale.setScalar(rr(.8,2));m.rotation.set(k,k*2,0);}
+    if(i%3===0){const x=s*rr(16,22);const m=mesh(cylG(.25,1,1,9),0x3b1f1a,x,5,0,g);m.scale.set(7,10,7);ball(g,glow(0xfbbf24),x,10,0,1.7,.6,1.7);for(let k=0;k<3;k++)ball(g,glass(0x57534e,.5),x+k*.8,11.5+k*1.5,0,1+k*.4);}
+    for(let k=0;k<3;k++)ball(g,glow(0xfde047),s*rr(5.4,7.6),.15,rr(-7,7),rr(.15,.4));},
+  low(g){block(g,glow(0xf97316),0,.08,0,1.9,.16,.9);for(let k=-1;k<2;k++){mesh(rockG(.34),0x1c1917,k*.6,.4,0,g);ball(g,glow(0xfde047),k*.6,.72,0,.11);}},
+  high(g){posts(g,0x1c1917);block(g,0x292524,0,1.9,0,2.1,.6,.5);for(let k=-2;k<3;k++)cone(g,glow(k%2?0xf97316:0xfde047),k*.4,1.45,0,.18,.45).rotation.x=Math.PI;},
+  full(g,l){const m=mesh(cylG(.6,1,1,7),0x292524,0,1.25,0,g);m.scale.set(1,2.5,l*.5);ball(g,glow(0xf97316),0,2.55,0,.6,.2,l*.3);for(const s of[-1,1])block(g,glow(0xfb923c),s*.4,1.2,l*.43,.09,1.8,.08).rotation.z=s*.25;}},
+ {bn:'সাগরতল',en:'Ocean Floor',sky:[0x0369a1,0x083344],ground:0xc2b280,road:0x3f7f8f,edge:0x5eead4,boss:10,vc:0xf472b6,rc:0x0f766e,amb:['bubble',0xbae6fd],g:20,
+  side(g,s,i){for(let k=0;k<4;k++){const x=s*rr(4.8,9),z=rr(-7,7);for(let j=0;j<5;j++)ball(g,k%2?0x16a34a:0x059669,x+Math.sin(j+k)*.3,.4+j*.65,z,.22,.42,.1);}
+    const c=pick([0xfb7185,0xf97316,0xa855f7]),x=s*rr(6,9);for(const t of[-1,0,1]){rod(g,c,x+t*.45,1,3,.14,2).rotation.z=-t*.45;ball(g,c,x+t*.9,2,3,.26);}
+    for(let k=0;k<2;k++){const f=group(g,s*rr(6,12),rr(2.5,6),rr(-6,6)),fc=pick([0xfacc15,0xf97316,0x60a5fa]);ball(f,fc,0,0,0,.2,.35,.6);cone(f,fc,0,0,-.75,.35,.5).rotation.x=Math.PI/2;ball(f,0x111111,s*-.18,.08,.35,.07);}
+    if(i%5===0){block(g,0x78350f,s*12,1.2,0,3,2,6).rotation.z=s*.25;rod(g,0x78350f,s*12,4,0,.15,5).rotation.z=s*.3;}},
+  low(g){ball(g,0x9d174d,0,.3,0,.95,.35,.45);for(let k=-3;k<4;k++)cone(g,0xf9a8d4,k*.27,.65,0,.1,.35);},
+  high(g){posts(g,0x0f766e);for(let k=-2;k<3;k++){ball(g,glass(0xf0abfc,.8),k*.4,2,0,.25,.2,.25);for(const t of[-1,1])rod(g,0xf0abfc,k*.4+t*.1,1.65,0,.025,.55);}},
+  full(g,l){ball(g,0x64748b,0,1.3,0,.95,1.15,l*.55);for(const s of[-1,1]){ball(g,0xffffff,s*.5,1.7,l*.42,.18);ball(g,0x111111,s*.5,1.7,l*.5,.09);}cone(g,0x475569,0,2.65,0,.45,.9);block(g,0xf1f5f9,0,.9,l*.52,.9,.18,.1);}},
+ {bn:'নিয়ন শহর',en:'Neon City',sky:[0x05010f,0x4c1d95],ground:0x0b0b1e,road:0x1e1b4b,edge:0xf472b6,boss:11,vc:0x22d3ee,rc:0xf472b6,amb:['dust',0x22d3ee],
+  side(g,s,i){const h=rr(7,15),x=s*rr(8,9.5),c=pick([0x22d3ee,0xf472b6,0xfacc15,0x4ade80]);block(g,0x111032,x,h/2,0,4,h,9);for(let y=1.2;y<h;y+=1.3)block(g,glow(c),x-s*2.03,y,rr(-2,2),.05,.22,rr(2,5));
+    block(g,glow(c),x-s*2,h/2,4.5,.12,h,.12);if(i%3===0)sign(pick(['নিয়ন NEON','GAME','চা ২৪/৭','RUSH']),'#111032',pick(['#22d3ee','#f472b6','#facc15']),3.4,1.1,g,s*5.6,4,0).rotation.y=-s*Math.PI/2;
+    block(g,glow(0x22d3ee),s*4.7,.1,0,.12,.1,14);if(i%2){const car=group(g,s*6,rr(5,8),rr(-5,5));block(car,0xdc2626,0,0,0,.9,.35,1.8);block(car,glow(0xfef08a),0,0,.92,.7,.12,.05);}},
+  low(g){for(const s of[-1,1])block(g,0x312e81,s*.9,.4,0,.18,.8,.4);for(const y of[.25,.55])block(g,glow(0x22d3ee),0,y,0,1.75,.09,.09);},
+  high(g){posts(g,0x312e81);block(g,0x111032,0,1.85,0,2,.8,.15);for(const y of[1.45,2.25])block(g,glow(0xf472b6),0,y,.1,2,.09,.05);sign('▼ SLIDE ▼','#111032','#facc15',1.8,.6,g,0,1.85,.09);},
+  full(g,l){block(g,0x1e1b4b,0,1,0,1.85,1.3,l);block(g,glow(0xf472b6),0,.3,0,1.9,.12,l);block(g,glass(0x22d3ee,.6),0,1.95,-.1,1.5,.65,l*.6);for(const s of[-1,1])ball(g,glow(0xfef08a),s*.6,1,l/2,.14);}},
+ {bn:'ক্যান্ডি ল্যান্ড',en:'Candy Land',sky:[0xf9a8d4,0xfef3c7],ground:0xfbcfe8,road:0xf59e9e,edge:0xffffff,boss:12,vc:0xec4899,rc:0xf43f5e,amb:['leaf',0xfde047],
+  side(g,s,i){for(let k=0;k<2;k++){const x=s*rr(5.5,9),z=rr(-7,7),h=rr(2.5,5),c=pick([0xf43f5e,0xa855f7,0x22c55e,0x3b82f6]);rod(g,0xffffff,x,h/2,z,.14,h);const d=hoop(g,c,x,h+.6,z,.75);d.rotation.y=Math.PI/2;ball(g,0xfff7ed,x,h+.6,z,.3,.55,.55);}
+    for(let k=0;k<3;k++)ball(g,pick([0xfde047,0x86efac,0x93c5fd,0xf9a8d4]),s*rr(4.8,8),.45,rr(-7,7),.55,.5);
+    if(i%3===0){const x=s*12;rod(g,0xfde68a,x,2,0,2,4);cone(g,0xf472b6,x,5.5,0,2.4,3);ball(g,0xdc2626,x,7.2,0,.4);}
+    for(let j=0;j<6;j++)rod(g,j%2?0xffffff:0xdc2626,s*14,.4+j*.7,-4,.35,.7);},
+  low(g){for(let k=0;k<6;k++)rod(g,k%2?0xffffff:0xdc2626,-.8+k*.32,.42,0,.3,.32).rotation.z=Math.PI/2;},
+  high(g){posts(g,0xffffff);for(let k=-2;k<3;k++){const d=hoop(g,[0xf43f5e,0xfacc15,0x22c55e,0x3b82f6,0xa855f7][k+2],k*.42,1.8,0,.3);d.rotation.y=.2*k;}block(g,0xfb7185,0,2.3,0,2.1,.18,.25);},
+  full(g,l){block(g,0x92400e,0,.6,0,1.85,1.2,l);ball(g,0xf9a8d4,0,1.25,0,1,.55,l*.55);ball(g,0xfff7ed,0,1.9,0,.65,.45,l*.35);ball(g,0xdc2626,0,2.45,0,.25);}},
+ {bn:'ভুতুড়ে কবরস্থান',en:'Haunted Hollow',sky:[0x020617,0x3b0764],ground:0x1f2a24,road:0x3f3f4a,edge:0x84cc16,boss:13,vc:0xa3e635,rc:0xfb923c,amb:['ember',0xbef264],fog:[24,90],
+  side(g,s,i){for(let k=0;k<3;k++){const x=s*rr(5,9),z=rr(-7,7);block(g,0x6b7280,x,.6,z,.9,1.2,.25);ball(g,0x6b7280,x,1.2,z,.45,.45,.13);}
+    const x=s*rr(9,12);rod(g,0x1c1917,x,2.5,2,.3,5);for(let k=0;k<4;k++){const b=rod(g,0x1c1917,x+(k%2?1:-1)*.8,3.2+k*.6,2,.1,2);b.rotation.z=(k%2?-1:1)*1;}
+    if(i%3===0){const gh=group(g,s*6,3,-3);ball(gh,glass(0xe2e8f0,.6),0,0,0,.6);cone(gh,glass(0xe2e8f0,.5),0,-.8,0,.6,1.2).rotation.x=Math.PI;for(const t of[-1,1])ball(gh,0x111111,t*.2,.1,.55,.09);}
+    if(i%4===2){block(g,0x111827,s*15,3,0,5,6,5);cone(g,0x0f0f1a,s*15,8,0,4,4);for(const t of[-1,1])block(g,glow(0xfacc15),s*15-s*2.55,3.5,t,.05,1,.7);}
+    block(g,0x52525b,s*4.6,.45,0,.08,.08,14);for(let z=-6;z<7;z+=2)rod(g,0x52525b,s*4.6,.5,z,.05,1);if(s<0&&i===6)ball(g,glow(0xfef9c3),-14,14,0,2.5);},
+  low(g){for(let k=-1;k<2;k++){ball(g,0xea580c,k*.62,.4,0,.34,.36,.34);rod(g,0x166534,k*.62,.8,0,.06,.2);for(const t of[-1,1])ball(g,glow(0xfde047),k*.62+t*.12,.45,.3,.07);}},
+  high(g){posts(g,0x27272a);block(g,0x27272a,0,2.2,0,2.1,.25,.2);for(let k=-2;k<3;k++){const bat=group(g,k*.42,1.75+(k&1)*.15,0);ball(bat,0x111111,0,0,0,.14);for(const t of[-1,1])block(bat,0x312e81,t*.22,.03,0,.3,.18,.04).rotation.z=t*.4;for(const t of[-1,1])ball(bat,glow(0xef4444),t*.05,.04,.13,.025);}},
+  full(g,l){block(g,0x3f2a1d,0,.9,0,1.75,1.8,l);ball(g,0x3f2a1d,0,1.8,0,.88,.5,l*.5);block(g,glow(0xa3e635),0,1.3,l/2+.02,.14,1,.03);block(g,glow(0xa3e635),0,1.5,l/2+.02,.6,.14,.03);}},
+ {bn:'দৈত্য লাইব্রেরি',en:'Giant Library',sky:[0x431407,0xfcd9a0],ground:0x7c2d12,road:0xa16207,edge:0xfbbf24,boss:14,vc:0x7c3aed,rc:0x1d4ed8,amb:['dust',0xfef3c7],
+  side(g,s,i){block(g,0x5b3216,s*8.2,5,0,1,10,13.6);for(let y=.6;y<9;y+=2.1){block(g,0x8b5a2b,s*7.5,y,0,.7,.18,13.6);for(let z=-6;z<6.5;z+=rr(.8,1.4)){const h=rr(1,1.7);block(g,pick(COL),s*7.55,y+h/2+.1,z,.45,h,rr(.35,.7));}}
+    if(i%3===0){rod(g,0x92400e,s*5,1.7,0,.08,3.4);cone(g,glow(0xfde68a),s*5,3.6,0,.55,.7);}else if(i%3===1){for(let k=0;k<4;k++)block(g,pick(COL),s*5.4,.2+k*.36,3,1.3,.34,1.7).rotation.y=rr(-.4,.4);}
+    else{const gl=group(g,s*5.6,1.2,-2);ball(gl,0x2563eb,0,0,0,.7);ball(gl,0x22c55e,.3,.2,.5,.3);hoop(gl,0xfbbf24,0,0,0,.85);rod(gl,0x92400e,0,-.9,0,.1,.6);}},
+  low(g){for(let k=0;k<3;k++){block(g,[0xdc2626,0x2563eb,0x16a34a][k],0,.14+k*.27,0,1.85-k*.2,.25,.65);block(g,0xfff8e7,.05,.14+k*.27,.02,1.8-k*.2,.15,.66);}},
+  high(g){posts(g,0x5b3216);block(g,0x8b5a2b,0,1.45,0,2.1,.14,.5);for(let k=0;k<7;k++)block(g,COL[k],-.75+k*.25,1.85+(k%3)*.04,0,.2,.65,.4);},
+  full(g,l){block(g,0x5b3216,0,1.3,0,1.9,2.6,l);for(let y=.35;y<2.3;y+=.7)for(let k=0;k<6;k++)block(g,COL[(k+(y*3|0))%8],-.65+k*.26,y+.25,l/2+.02,.2,.5,.06);}},
+ {bn:'যন্ত্র কারখানা',en:'Gear Factory',sky:[0x1f2937,0xa8a29e],ground:0x3f3f46,road:0x52525b,edge:0xfacc15,boss:15,vc:0xf59e0b,rc:0xfacc15,amb:['ember',0xfde047],
+  side(g,s,i){const gear=group(g,s*7.4,rr(2.5,5),0);gear.rotation.y=Math.PI/2;const r=rr(1,2);hoop(gear,pick([0xfacc15,0xb45309,0x94a3b8]),0,0,0,r);for(let k=0;k<8;k++){const a=k*Math.PI/4;block(gear,0xfacc15,Math.cos(a)*r*1.25,Math.sin(a)*r*1.25,0,r*.3,r*.3,.25);block(gear,0x78716c,Math.cos(a)*r*.5,Math.sin(a)*r*.5,0,r,r*.12,.12).rotation.z=a;}
+    block(g,0x57534e,s*8.3,3,0,.6,6,13.6);block(g,0x27272a,s*5,.6,0,1.1,.25,14);for(let z=-6;z<7;z+=3)block(g,pick([0xb45309,0xfacc15,0x0e7490]),s*5,1.1,z,.8,.7,.8);
+    if(i%2){const x=s*rr(11,14);rod(g,0x7f1d1d,x,4,0,.9,8);for(let k=0;k<3;k++)ball(g,glass(0xd6d3d1,.55),x+k*.6,8.8+k*1.3,0,.8+k*.35);}
+    else{rod(g,0x94a3b8,s*6.5,6.2,0,.2,14).rotation.x=Math.PI/2;}},
+  low(g){block(g,0x27272a,0,.3,0,1.9,.3,.6);for(let k=-1;k<2;k++){const h=hoop(g,0xfacc15,k*.6,.55,0,.27);h.rotation.y=.3;}for(let k=0;k<6;k++)block(g,k%2?0x111111:0xfacc15,-.8+k*.32,.3,.31,.3,.2,.02);},
+  high(g){posts(g,0x52525b);block(g,0x3f3f46,0,2.25,0,2.1,.3,.4);for(const s of[-1,0,1]){rod(g,0x94a3b8,s*.62,1.95,0,.09,.5);block(g,0xfacc15,s*.62,1.55,0,.52,.36,.5);}},
+  full(g,l){block(g,0x78716c,0,1.2,0,1.85,2.4,l);for(let k=0;k<6;k++)block(g,k%2?0x111111:0xfacc15,-.75+k*.3,.3,l/2+.02,.28,.4,.03);hoop(g,0xfacc15,0,1.5,l/2+.08,.55);ball(g,glow(0xef4444),0,2.55,0,.22);}}
+];
+let theme=THEMES[0],themeBag=[];
+WORLDS.push({id:'rand',bn:'অজানা জগৎ',en:'Unknown World',sky:0,ground:0,road:0,fog:[45,135],g:28,jv:11,boss:6});
+WORLDS.push({id:'space',bn:'মহাশূন্য অভিযান',en:'Deep Space Flight',sky:0x02030a,top:0x1e1b4b,ground:0,road:0x312e81,fog:[55,150],g:30,jv:11,boss:16,space:true,ship:true,amb:['warp',0xffffff]});
+VCOL.rand=0x7c3aed;RCOL.rand=0x111111;
 function genWorld(){
-  const seed=Math.random()*4294967296>>>0;let s=seed;
-  const r=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296;};
-  const h=r(),c=(dh,sat,l)=>new THREE.Color().setHSL((h+dh)%1,sat,l).getHex();
-  const a=ADJ[R(0,9,r)],n=NOUN[R(0,7,r)],g=R(20,32,r);
-  Object.assign(WORLDS[RSLOT],{bn:a[0]+' '+n[0]+' #'+seed%1000000,en:a[1]+' '+n[1]+' #'+seed%1000000,sky:c(0,.55,.2+r()*.55),ground:c(.3,.45,.32),road:c(.6,.2,.25),g,jv:Math.sqrt(g*5),boss:R(0,4,r),style:WORLDS[R(0,3,r)].id});
-  const shape=R(0,3,r),tint=[c(.1,.7,.5),c(.45,.6,.55),c(.8,.65,.6)];
-  worldGroups[RSLOT].segs.forEach(sg=>{sg.clear();const side=sg.position.x;
-    for(let k=0;k<3;k++){const x=(k%2?1:-1)*0+(sg.userData.s)*(6+r()*7),z=r()*12-6,y=1+r()*4,col=tint[R(0,2,r)];
-      const gm=[boxG(1.6,3,1.6),cylG(0,1.3,3.5,6),sphG(1.1),torG(1.3,.35)][(shape+(k>1))%4];
-      mesh(gm,col,x,y,z,sg).rotation.y=r()*3;mesh(cylG(.18,.25,y,6),tint[0],x,y/2,z,sg);}});
+  if(!themeBag.length)themeBag=THEMES.slice().sort(()=>Q()-.5);
+  theme=themeBag.pop();const no=1+(Q()*999|0),g=theme.g||28;
+  Object.assign(WORLDS[RSLOT],{bn:theme.bn+' #'+no,en:theme.en+' #'+no,top:theme.sky[0],sky:theme.sky[1],ground:theme.ground,road:theme.road,edge:theme.edge,fog:theme.fog||[42,125],g,jv:Math.sqrt(g*4.3),boss:theme.boss,amb:theme.amb});
+  VCOL.rand=theme.vc;RCOL.rand=theme.rc;
+  worldGroups[RSLOT].segs.forEach((sg,i)=>{sg.clear();theme.side(sg,i%2?1:-1,i>>1);});
 }
-WORLDS.push({id:'rand',bn:'অজানা জগৎ',en:'Unknown World',sky:0,ground:0,road:0,fog:[45,135],g:28,jv:11,boss:0,style:'road'});
-segment=wrap(segment,f=>(w,i,s,g)=>{if(w==='rand')g.userData.s=s;else f(w,i,s,g);});
-const nextW=()=>G.wi===RSLOT?(G.orig+1)%RSLOT:RSLOT;
-makeGate=wrap(makeGate,f=>p=>{const ni=nextW();if(ni===RSLOT)genWorld();return f(p,WORLDS[ni]);});
-setWorld=wrap(setWorld,f=>i=>{if(i!==RSLOT)G.orig=i;f(i);});
+/* deep space: nebula rings, planets and drifting rocks around the flight lane */
+segment=wrap(segment,f=>(w,i,s,g)=>{
+  if(w==='rand')return;
+  if(w!=='space')return f(w,i,s,g);
+  for(let k=0;k<3;k++){const m=mesh(rockG(1),pick([0x475569,0x57534e,0x6b7280]),s*rr(7,18),rr(-4,9),rr(-7,7),g);m.scale.setScalar(rr(.4,1.6));m.rotation.set(rr(0,3),rr(0,3),0);}
+  ball(g,glow(pick([0x22d3ee,0xc084fc,0xffffff])),s*4.6,.1,0,.14,.14,.9);
+  if(i%4===0){const x=s*rr(16,24),y=rr(2,12);ball(g,pick([0xf97316,0x3b82f6,0xa855f7]),x,y,0,3.2);const h=hoop(g,0xfde68a,x,y,0,4.6);h.rotation.x=1.25;h.scale.z=.3;}
+  if(i%5===2)for(let k=0;k<3;k++)ball(g,glass(pick([0x7c3aed,0xdb2777,0x0891b2]),.18),s*rr(14,22),rr(0,10),rr(-7,7),rr(3,6));
+});
 
-/* procedural obstacles */
+const nextW=()=>{
+  if(G.wi===SSLOT)return G.resume;
+  if(G.time-G.lastSpace>=SPACE_AT)return SSLOT;
+  return G.wi===RSLOT?(G.orig+1)%RSLOT:RSLOT;
+};
+makeGate=wrap(makeGate,f=>(p,w)=>{if(w===WORLDS[RSLOT])genWorld();return f(p,w===WORLDS[RSLOT]?WORLDS[RSLOT]:w);});
+
+/* themed, space and procedural obstacles */
+const fullLen=type=>type==='bus'?4.2:2.4;
 makeObstacle=wrap(makeObstacle,f=>(type,wid)=>{
-  const o=f(type,wid===('rand')?WORLDS[RSLOT].style:wid);
-  if(wid!=='rand'&&Math.random()>.35)return o;
+  const kind=type==='low'||type==='high'?type:'full';
+  if(wid==='rand'){const g=new THREE.Group(),len=kind==='full'?fullLen(type):.6;theme[kind](g,len);return{g,len,type:kind};}
+  if(wid==='space'){
+    const g=new THREE.Group();let len=.8;
+    if(kind==='low'){for(let k=-1;k<2;k++){const m=mesh(rockG(.45),0x9ca3af,k*.6,.75,0,g);m.rotation.set(k,k*2,0);}ball(g,glow(0xf97316),0,.75,.3,.14);}
+    else if(kind==='high'){for(const s of[-1,1])ball(g,0x94a3b8,s*1,1.8,0,.25);for(const y of[1.55,1.85,2.15])block(g,glow(0xff2d55),0,y,0,1.9,.08,.08);}
+    else{len=2;const spin=group(g,0,1.4,0);mesh(rockG(1),0x78716c,0,0,0,spin).scale.set(.95,1.2,1);mesh(rockG(.45),0x57534e,.6,.6,.5,spin);ball(spin,glow(0xfbbf24),-.3,.2,.9,.16);g.userData.spinY=spin;}
+    return{g,len,type:kind};
+  }
+  const o=f(type,wid);
+  if(Math.random()>.35)return o;
   o.g.clear();const col=new THREE.Color().setHSL(Math.random(),.75,.5).getHex(),k=R(0,2);
   if(o.type==='low')for(let i=-1;i<=1;i++)mesh([boxG(.55,.75,.5),cylG(0,.33,.85,7),sphG(.36)][k],col,i*.57,.4,0,o.g);
   else if(o.type==='high'){mesh([boxG(1.9,.6,.4),boxG(1.9,.9,.2),boxG(1.9,.4,.6)][k],col,0,1.75,0,o.g);for(const s of[-1,1])mesh(cylG(.07,.07,2),0x334155,s*.95,1,0,o.g);}
@@ -1202,54 +1471,76 @@ makeObstacle=wrap(makeObstacle,f=>(type,wid)=>{
   return o;
 });
 
-const sty=w=>w==='rand'?WORLDS[RSLOT].style:w;
-makeRoller=wrap(makeRoller,f=>w=>f(sty(w)));
-makeVillain=wrap(makeVillain,f=>w=>f(sty(w)));
-/* difficulty: rises with time and bosses */
-const lvl=()=>G?Math.min(6,1+Math.floor((G.time||0)/60)+G.bosses):1;
-const GEN=[
- ()=>{const x=R(6,19),a=R(3,9),b=R(5,40);return['math',`${a}x + ${b} = ${a*x+b} হলে x = ?`,`If ${a}x + ${b} = ${a*x+b}, x = ?`,x]},
- ()=>{const m=R(3,25),a=R(3,15),t=R(2,8);return['phy',`স্থির ${m} kg বস্তুর ত্বরণ ${a} m/s²। ${t} s পরে ভরবেগ (kg·m/s)?`,`A ${m} kg body starts at rest, a = ${a} m/s². Momentum after ${t} s (kg·m/s)?`,m*a*t]},
- ()=>{const p=R(3,14),q=R(3,14);return['math',`x² − ${p+q}x + ${p*q} = 0 এর মূল দুটির বর্গের যোগফল?`,`Sum of squares of the roots of x² − ${p+q}x + ${p*q} = 0?`,p*p+q*q]},
- ()=>{const n=R(2,9);return['che',`${n*18} g পানিতে কতটি হাইড্রোজেন পরমাণু? (×6.022×10²³ এককে)`,`Hydrogen atoms in ${n*18} g of water, in units of 6.022×10²³?`,2*n]},
- ()=>{const u=R(2,12),a=R(2,8),n=R(4,10);return['phy',`u=${u} m/s, a=${a} m/s²। ${n}-তম সেকেন্ডে অতিক্রান্ত দূরত্ব (m)?`,`u=${u} m/s, a=${a} m/s². Distance in the ${n}th second (m)?`,u+a*(2*n-1)/2]},
- ()=>{const b=R(3,9),e=R(21,60),m=[7,11,13][R(0,2)];let v=1;for(let i=0;i<e;i++)v=v*b%m;return['math',`${b}^${e} কে ${m} দিয়ে ভাগ করলে ভাগশেষ?`,`Remainder when ${b}^${e} is divided by ${m}?`,v]}
-];
-pickQuestion=wrap(pickQuestion,f=>()=>{
-  const l=lvl();if(l===1&&Math.random()<.7)return f();
-  const i=Math.max(0,l-1-(Math.random()<.25?1:0)),[sub,bn,en,v]=GEN[i](),set=new Set([v]);
-  while(set.size<4)set.add(Math.max(0,v+R(-9,9)));
-  const o=[...set].map(String);
-  return{sub,bn:'['+'★'.repeat(i+1)+'] '+bn,en,obn:o,oen:o,a:0,xbn:'সঠিক উত্তর: '+v,xen:'Answer: '+v};
-});
+/* difficulty: rises with time and bosses (used to pick harder trivia) */
+const lvl=()=>G?Math.min(6,1+Math.floor((G.time||0)/90)+G.bosses):1;
 
-/* bosses: own HP and special attacks */
-const BHP=[600,900,1200,1600,2000];
-const SPECIAL=[['পাতার ঝড়','Paper storm',['lane','lane','lane']],['ভূমিকম্প','Earthquake',['wave','wave','lane']],['অ্যাসিড বৃষ্টি','Acid rain',['double','double','double']],['লেজার তাণ্ডব','Laser fury',['beam','wave','beam']],['উল্কা আক্রমণ','Meteor strike',['double','wave','beam','double']]];
-startBoss=wrap(startBoss,f=>()=>{f();const B=G.boss;B.max=B.hp=Math.round(BHP[B.id]*(1+G.bosses*.2));B.hearts=100;B.queue=[];B.sp=7;B.qd=0;bossHud();});
-bossHud=()=>{const B=G&&G.boss;$('boss').hidden=!B;if(!B)return;$('bossName').textContent=L(B.b.bn,B.b.en)+' '+Math.max(0,Math.ceil(B.hp))+'/'+(B.max||B.hp);$('bossHp').style.width=Math.max(0,B.hp/(B.max||B.hp)*100)+'%';$('hearts').textContent=' · ❤ '+Math.max(0,B.hearts)+'/100';};
-function damage(n){const B=G.boss;if(!B||B.dying>0)return;B.hp-=n;B.shake=.6;toast('-'+n,'-'+n);if(B.hp<=0){B.hp=0;B.dying=1.8;B.queue=[];clearThreats();}bossHud();}
-bossAnswered=ok=>{const B=G.boss;if(!B)return;B.t=2.2;if(ok){G.ult=Math.min(100,G.ult+50);SFX.zap();say('sir',B.b.hurt);damage(220+lvl()*20);}else{B.hearts-=30;B.hp=Math.min(B.max,B.hp+80);SFX.hit();flash('#ff3b3b');bossHud();if(B.hearts<=0)caught();}};
-hit=wrap(hit,f=>it=>{const B=G.boss,h=B&&B.hearts;f(it);if(B&&G.boss===B&&B.hearts===h-1){B.hearts=h-15-B.id*5;bossHud();if(B.hearts<=0)caught();}});
+/* ---------- spaceship ---------- */
+const ship=group(scene);
+(()=>{const hull=(c,x,y,z,sx,sy,sz)=>ball(ship,c,x,y,z,sx,sy,sz);
+  hull(0xe2e8f0,0,0,0,.75,.32,1.55);hull(0xdc2626,0,-.1,-.2,.8,.2,1.2);const nose=cone(ship,0xfacc15,0,0,-1.75,.3,.8);nose.rotation.x=-Math.PI/2;
+  for(const s of[-1,1]){const w=block(ship,0x2563eb,s*1.05,-.08,.45,1.1,.09,.8);w.rotation.y=-s*.35;block(ship,0xfacc15,s*1.55,.18,.75,.09,.5,.5);
+    rod(ship,0x475569,s*1.5,-.05,.1,.09,1.1).rotation.x=Math.PI/2;rod(ship,0x334155,s*.42,0,1.25,.24,.6).rotation.x=Math.PI/2;}
+  const flames=ship.userData.flames=[];for(const s of[-1,1]){const fl=group(ship,s*.42,0,1.6);cone(fl,glow(0x67e8f9),0,0,.4,.2,.9).rotation.x=Math.PI/2;cone(fl,glow(0xffffff),0,0,.22,.1,.5).rotation.x=Math.PI/2;flames.push(fl);}
+  const dome=mesh(sphG(.62),glass(0xbae6fd,.22),0,.45,.05,ship);dome.scale.set(1,.95,1.15);})();
+ship.visible=false;
+const shipAlt=()=>Math.max(.75,1.15+G.y-(G.slide>0?.45:0))+Math.sin(T*5)*.05;
+function shipPose(dt){
+  const alt=shipAlt(),tilt=(G.lane*LANE-G.x)*-.22;
+  ship.visible=true;ship.position.set(G.x,alt,0);ship.rotation.set(G.vy*.025-(G.slide>0?.15:0),0,tilt);
+  ship.userData.flames.forEach((f,i)=>f.scale.z=1+Math.sin(T*40+i*2)*.3);
+  hero.root.visible=!(G.inv>0&&Math.sin(T*30)>.6);hero.root.scale.setScalar(.72);hero.root.position.set(G.x,alt-.5,.1);hero.root.rotation.set(0,0,tilt);
+  animate(hero,T*3,'surf');hero.torso.rotation.y=0;hero.head.rotation.y=0;hero.legs.forEach(l=>l.leg.visible=false);
+  board.visible=false;shadow.visible=false;bubble.position.set(G.x,alt+.2,0);bubble.scale.setScalar(1.45);
+  if(state==='run'&&Math.random()<.6)burst(G.x+(Math.random()<.5?-.42:.42),alt,2,0x67e8f9,1);
+}
+setWorld=wrap(setWorld,f=>i=>{f(i);ship.visible=!!WORLDS[i].ship;shadow.visible=!WORLDS[i].ship;});
+showMenu=wrap(showMenu,f=>()=>{ship.visible=false;shadow.visible=true;$('warp').style.opacity=0;$('banner').classList.remove('on');f();});
+SFX.laser=()=>tone(1400,.09,'sawtooth',.035,-900);
 
-const ult=el('button',{type:'button',id:'ultBtn',onclick:()=>useUlt()},'⚡');$('hud').append(ult);
-function useUlt(){if(state!=='run'||!G.boss||G.ult<100)return;G.ult=0;clearThreats();G.boss.queue=[];flash('#67e8f9');SFX.win();damage(400);}
+/* ---------- flashy extras ---------- */
+function ring(x,y,z,color){const m=mesh(torG(.55,.06),new THREE.MeshBasicMaterial({color,transparent:true,depthWrite:false}),x,y,z,scene);particles.push({m,v:new THREE.Vector3(),life:.4,ring:true});}
+function restart(e,c){e.classList.remove(c);void e.offsetWidth;e.classList.add(c);}
+function banner(text){const b=$('banner');b.textContent=text;restart(b,'on');}
+function popup(text,x,y,z){const v=new THREE.Vector3(x,y,z).project(camera),s=$('stage'),d=el('div',{class:'pop'},text);
+  d.style.left=(v.x+1)/2*s.clientWidth-20+'px';d.style.top=(1-v.y)/2*s.clientHeight+'px';s.append(d);setTimeout(()=>d.remove(),800);}
+const skies={};
+function setSky(w){
+  const top=w.top??new THREE.Color(w.sky).offsetHSL(0,.05,-.22).getHex(),key=top+'|'+w.sky;
+  if(!skies[key]){const c=document.createElement('canvas');c.width=4;c.height=256;const x=c.getContext('2d'),gr=x.createLinearGradient(0,0,0,256),hex=n=>'#'+n.toString(16).padStart(6,'0');
+    gr.addColorStop(0,hex(top));gr.addColorStop(.42,hex(w.sky));gr.addColorStop(1,hex(w.sky));x.fillStyle=gr;x.fillRect(0,0,4,256);skies[key]=new THREE.CanvasTexture(c);}
+  scene.background=skies[key];
+}
+/* weather and atmosphere for every world */
+const AMB={road:['leaf',0x86efac],school:['dust',0xfff8e7],under:['dust',0xfbbf24],lab:['bubble',0x86efac],moon:['dust',0xffffff],mars:['dust',0xfdba74]};
+const AN=CALM?0:260,ambPos=new Float32Array(AN*3);
+for(let i=0;i<AN;i++){ambPos[i*3]=(Math.random()-.5)*26;ambPos[i*3+1]=Math.random()*12;ambPos[i*3+2]=1-Math.random()*56;}
+const ambGeo=new THREE.BufferGeometry();ambGeo.setAttribute('position',new THREE.BufferAttribute(ambPos,3));
+const dot=(()=>{const c=document.createElement('canvas');c.width=c.height=32;const x=c.getContext('2d');x.fillStyle='#fff';x.beginPath();x.arc(16,16,14,0,7);x.fill();return new THREE.CanvasTexture(c);})();
+const ambMat=new THREE.PointsMaterial({size:.16,map:dot,alphaTest:.3,transparent:true,opacity:.8,depthWrite:false}),ambPts=new THREE.Points(ambGeo,ambMat);ambPts.frustumCulled=false;scene.add(ambPts);
+let ambKind='dust';
+function setAmbient(a){if(!a)return;ambKind=a[0];ambMat.color.setHex(a[1]);ambMat.size={snow:.17,leaf:.16,bubble:.19,ember:.13,dust:.08,warp:.12}[a[0]];}
+function ambient(dt,speed){
+  const vy={snow:-2.2,leaf:-1.4,bubble:1.8,ember:2.4,dust:-.15,warp:0}[ambKind],vz=ambKind==='warp'?speed*2.5:speed*.6;
+  for(let i=0;i<AN;i++){const k=i*3;ambPos[k]+=Math.sin(T*1.7+i)*dt*.6;ambPos[k+1]+=vy*dt;ambPos[k+2]+=vz*dt;
+    if(ambPos[k+2]>1)ambPos[k+2]-=56;if(ambPos[k+1]<0)ambPos[k+1]+=12;if(ambPos[k+1]>12)ambPos[k+1]-=12;}
+  ambGeo.attributes.position.needsUpdate=true;
+}
+const fx=$('fx').getContext('2d');let fxOn=false;
+function speedLines(a){
+  const c=$('fx');if(CALM||a<=0){if(fxOn){fx.clearRect(0,0,c.width,c.height);fxOn=false;}return;}
+  const w=c.clientWidth,h=c.clientHeight;if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
+  fxOn=true;fx.clearRect(0,0,w,h);fx.strokeStyle='rgba(255,255,255,'+(.45*Math.min(1,a))+')';fx.lineWidth=2;fx.beginPath();
+  const R2=Math.hypot(w,h)/2;
+  for(let i=0;i<22;i++){const an=Math.random()*Math.PI*2,r=R2*(.62+Math.random()*.25),len=R2*.18;fx.moveTo(w/2+Math.cos(an)*r,h/2+Math.sin(an)*r);fx.lineTo(w/2+Math.cos(an)*(r+len),h/2+Math.sin(an)*(r+len));}
+  fx.stroke();
+}
+
+/* ⚡ meter: fills from answers, books and lasers; spend it to force an attack question */
+const ult=el('button',{type:'button',id:'ultBtn',onclick:()=>useUlt()},'⚡');ult.hidden=true;$('hud').append(ult);
 $('throwBtn').onclick=()=>throwBook();
+$('throwBtn').addEventListener('pointerdown',()=>{if(G&&WORLDS[G.wi].ship){G.firing=true;fire();}});
+for(const ev of['pointerup','pointercancel','blur'])addEventListener(ev,()=>{if(G)G.firing=false;});
 addEventListener('keydown',e=>{if(e.key.toLowerCase()==='q')useUlt();});
-
-update=wrap(update,f=>dt=>{
-  G.time+=dt;const row=G.nextRow,gate=G.gate;f(dt);if(!G)return;
-  if(G.gate&&!gate)G.gate.ni=nextW();
-  if(G.nextRow>row+2&&!G.boss)G.nextRow*=1-(lvl()-1)*.07;
-  const B=G.boss;ult.hidden=!B;ult.disabled=G.ult<100;ult.textContent='⚡ '+G.ult+'%';
-  if(!B||B.dying>0||state!=='run')return;
-  if(B.hearts===3){B.hearts=100;bossHud();}
-  for(const it of items.filter(i=>i.kind==='throw'&&i.z<B.g.position.z+1)){removeItem(it);G.ult=Math.min(100,G.ult+15);damage(40);}
-  if(G.ammo<1&&(B.book=(B.book||0)+dt)>5){B.book=0;G.ammo=2;}
-  B.sp-=dt;const s=SPECIAL[B.id];
-  if(B.sp<=0&&!B.queue.length){B.sp=B.hp<B.max*.4?6:10;B.queue=[...s[2]];B.qd=.5;B.t=Math.max(B.t,4);toast('⚠ '+s[0],'⚠ '+s[1]);}
-  if(B.queue.length&&(B.qd-=dt)<=0){B.qd=.95;const old=B.b.attack,n=B.shots;B.b.attack=[B.queue.shift()];bossShoot();B.b.attack=old;B.shots=n;}
-});
 
 /* 2 life lines, anti-switch */
 let lastKind='';
@@ -1258,7 +1549,6 @@ askQuestion=wrap(askQuestion,f=>(kind,again)=>{
   lastKind=kind;f(kind);
 });
 addEventListener('blur',()=>{if(state==='quiz'&&document.querySelector('#card .opt:not(:disabled)')){askQuestion(lastKind,true);toast('অন্য অ্যাপে যাওয়ায় প্রশ্ন বদলে গেল','You switched away: new question');}});
-gameOver=wrap(gameOver,f=>()=>{if(G&&G.wi===RSLOT&&!G.done)G.wi=G.orig;f();});
 
 /* full screen lock */
 const root=document.documentElement,canFS=!!(root.requestFullscreen&&document.fullscreenEnabled);
@@ -1273,7 +1563,7 @@ document.addEventListener('fullscreenchange',()=>{
   if(++G.exits>=2){gameOver();lockMsg.textContent='২ বার বের হয়েছ: তুমি হেরে গেছ! / Exited twice: defeat';}
   else{pause();lockMsg.textContent='সতর্কতা! আর একবার বের হলে হার / Warning: next exit is defeat';}
 });
-startRun=wrap(startRun,f=>()=>{goFS();f();Object.assign(G,{time:0,life:0,exits:0,ult:0,orig:0});lockMsg.textContent='ফুল স্ক্রিনে ফিরে যাও / Return to full screen';});
+startRun=wrap(startRun,f=>()=>{goFS();f();lockMsg.textContent='ফুল স্ক্রিনে ফিরে যাও / Return to full screen';});
 showMenu=wrap(showMenu,f=>()=>{f();const b=$('menu').querySelector('button.big');if(b)b.textContent='⛶ ফুল স্ক্রিনে খেলা শুরু / PLAY';});
 
 /* cheat deterrents */
