@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#6757f5">
+<title>Porashona Games</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap');
+*{box-sizing:border-box}
+body{margin:0;background:#f7f6ff;color:#242344;font-family:'Nunito',Arial,sans-serif}
+header{height:65px;padding:0 7%;display:flex;align-items:center;justify-content:space-between;background:#fff;border-bottom:1px solid #eeebff}
+.brand{font-size:21px;font-weight:900}.brand span{color:#7057f5}
+.tag{font-size:11px;font-weight:900;color:#7057f5;background:#f0edff;padding:8px 12px;border-radius:20px}
+main{max-width:1050px;margin:auto;padding:28px 22px 60px}
+.intro{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
+h1{font-size:clamp(25px,4vw,34px);line-height:1.15;margin:0 0 5px;font-weight:900;letter-spacing:-.7px}
+h1 span{color:#7057f5}
+.subtitle{margin:0;color:#77758f;font-size:13px}
+.doodle{font-size:37px;white-space:nowrap}
+.section-title{font-size:19px;font-weight:900;margin:0 0 13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,285px));gap:17px}
+.card{background:#fff;border:1px solid #ece9ff;border-radius:19px;overflow:hidden;box-shadow:0 7px 22px #382a7010;transition:.2s}
+.card:hover{transform:translateY(-4px);box-shadow:0 12px 25px #382a701b}
+.cover{height:112px;background:linear-gradient(120deg,#7867ff,#b18aff);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.cover:before,.cover:after{content:"";position:absolute;border-radius:50%;background:#ffffff24}
+.cover:before{height:100px;width:100px;left:-25px;top:-45px}.cover:after{height:75px;width:75px;right:15px;bottom:-35px}
+.emoji{font-size:55px;z-index:1;filter:drop-shadow(0 5px 4px #34236c44)}
+.pill{position:absolute;top:10px;left:11px;background:#fff;color:#6852e9;border-radius:20px;padding:5px 9px;font-size:9px;font-weight:900;z-index:1}
+.details{padding:15px}
+h2{font-size:19px;margin:0 0 4px;font-weight:900}
+.desc{font-size:12px;color:#77758f;line-height:1.5;margin:0 0 13px}
+.play{display:block;text-align:center;text-decoration:none;background:linear-gradient(90deg,#6857f5,#9874ff);color:white;padding:10px;border-radius:10px;font-size:13px;font-weight:900}
+.play:hover{filter:brightness(1.07)}
+footer{text-align:center;padding:20px;color:#9390a8;font-size:12px}
+@media(max-width:520px){header{padding:0 18px;height:59px}.brand{font-size:19px}.tag{font-size:9px;padding:7px 9px}main{padding:22px 16px 45px}.intro{margin-bottom:19px}.doodle{font-size:29px}.grid{grid-template-columns:1fr}.card{max-width:420px;width:100%}.cover{height:105px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Porashona <span>Games</span> ✨</div>
+  <div class="tag">BREAK TIME 🎮</div>
+</header>
+<main>
+  <section class="intro">
+    <div>
+      <h1>Ready to <span>play?</span> 🎮</h1>
+      <p class="subtitle">Take a quick break and have some fun!</p>
+    </div>
+    <div class="doodle">🌈 ⭐</div>
+  </section>
+  <h2 class="section-title">🎯 Choose your game</h2>
+  <section class="grid">
+    <article class="card">
+      <div class="cover">
+        <span class="pill">FEATURED GAME</span>
+        <span class="emoji">🚀</span>
+      </div>
+      <div class="details">
+        <h2>SS Rush</h2>
+        <p class="desc">Jump in, test your skills and enjoy a fun challenge!</p>
+        <a class="play" href="https://porashona-games.netlify.app/ss_rush1">Play Now →</a>
+      </div>
+    </article>
+  </section>
+</main>
+<footer>Porashona Games · Play, relax & recharge ✨</footer>
+</body>
+</html>
