@@ -1056,7 +1056,7 @@ function frame(now){
   ambient(dt,running?G.speed:4);
   CURVE.value.x=CALM?0:Math.sin(T*.11)*.0009*(G?1:0);
   spinners.forEach((s,i)=>{s.rotation.y+=dt*(1+i%3*.4);});
-  for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.v.y-=14*dt;p.m.position.addScaledVector(p.v,dt);p.m.scale.setScalar(Math.max(.01,p.life/.6));if(p.ring){p.m.scale.setScalar(1+(.4-p.life)*9);p.m.material.opacity=Math.max(0,p.life/.4);p.v.y=0;}if(p.life<=0){scene.remove(p.m);particles.splice(i,1);}}
+  for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.v.y-=14*dt;p.m.position.addScaledVector(p.v,dt);p.m.scale.setScalar(Math.max(.01,p.life/.6));if(p.ring){p.m.scale.setScalar(1+(.4-p.life)*9);p.m.material.opacity=Math.max(0,p.life/.4);p.v.y=0;}if(p.life<=0){scene.remove(p.m);if(p.ring)p.m.material.dispose();particles.splice(i,1);}}
 
   if(state==='menu'||state==='over'){
     ship.visible=false;speedLines(0);
