@@ -1164,6 +1164,128 @@ gl.addEventListener('pointermove',e=>{if(!touch)return;const dx=e.clientX-touch.
   if(Math.abs(dx)>Math.abs(dy))move(dx>0?1:-1);else dy<0?jump():slide();touch=null;});
 gl.addEventListener('pointerup',()=>touch=null);
 
+/* ---------- upgrade pack ---------- */
+const ui=document.createElement('style');ui.textContent='#lock{position:fixed;inset:0;z-index:99;background:#000;color:#fff;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;text-align:center;padding:20px}#ultBtn{position:absolute;left:14px;bottom:22px;pointer-events:auto}#ultBtn:disabled{opacity:.55}';document.head.append(ui);
+const wrap=(f,make)=>make(f);
+const R=(a,b,r=Math.random)=>a+Math.floor(r()*(b-a+1));
+
+/* random worlds: 4 billion seeds */
+const RSLOT=WORLDS.length;
+const ADJ=[['রহস্যময়','Mystic'],['বরফ','Frozen'],['আগুন','Blazing'],['স্ফটিক','Crystal'],['নিয়ন','Neon'],['ভুতুড়ে','Haunted'],['সোনালি','Golden'],['ঝড়ো','Stormy'],['বিষাক্ত','Toxic'],['ভাসমান','Floating']];
+const NOUN=[['জঙ্গল','Jungle'],['মরুভূমি','Desert'],['শহর','City'],['গ্রহ','Planet'],['লাইব্রেরি','Library'],['সাগরতল','Ocean'],['পাহাড়','Peaks'],['কারখানা','Factory']];
+function genWorld(){
+  const seed=Math.random()*4294967296>>>0;let s=seed;
+  const r=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296;};
+  const h=r(),c=(dh,sat,l)=>new THREE.Color().setHSL((h+dh)%1,sat,l).getHex();
+  const a=ADJ[R(0,9,r)],n=NOUN[R(0,7,r)],g=R(20,32,r);
+  Object.assign(WORLDS[RSLOT],{bn:a[0]+' '+n[0]+' #'+seed%1000000,en:a[1]+' '+n[1]+' #'+seed%1000000,sky:c(0,.55,.2+r()*.55),ground:c(.3,.45,.32),road:c(.6,.2,.25),g,jv:Math.sqrt(g*5),boss:R(0,4,r),style:WORLDS[R(0,3,r)].id});
+  const shape=R(0,3,r),tint=[c(.1,.7,.5),c(.45,.6,.55),c(.8,.65,.6)];
+  worldGroups[RSLOT].segs.forEach(sg=>{sg.clear();const side=sg.position.x;
+    for(let k=0;k<3;k++){const x=(k%2?1:-1)*0+(sg.userData.s)*(6+r()*7),z=r()*12-6,y=1+r()*4,col=tint[R(0,2,r)];
+      const gm=[boxG(1.6,3,1.6),cylG(0,1.3,3.5,6),sphG(1.1),torG(1.3,.35)][(shape+(k>1))%4];
+      mesh(gm,col,x,y,z,sg).rotation.y=r()*3;mesh(cylG(.18,.25,y,6),tint[0],x,y/2,z,sg);}});
+}
+WORLDS.push({id:'rand',bn:'অজানা জগৎ',en:'Unknown World',sky:0,ground:0,road:0,fog:[45,135],g:28,jv:11,boss:0,style:'road'});
+segment=wrap(segment,f=>(w,i,s,g)=>{if(w==='rand')g.userData.s=s;else f(w,i,s,g);});
+const nextW=()=>G.wi===RSLOT?(G.orig+1)%RSLOT:RSLOT;
+makeGate=wrap(makeGate,f=>p=>{const ni=nextW();if(ni===RSLOT)genWorld();return f(p,WORLDS[ni]);});
+setWorld=wrap(setWorld,f=>i=>{if(i!==RSLOT)G.orig=i;f(i);});
+
+/* procedural obstacles */
+makeObstacle=wrap(makeObstacle,f=>(type,wid)=>{
+  const o=f(type,wid===('rand')?WORLDS[RSLOT].style:wid);
+  if(wid!=='rand'&&Math.random()>.35)return o;
+  o.g.clear();const col=new THREE.Color().setHSL(Math.random(),.75,.5).getHex(),k=R(0,2);
+  if(o.type==='low')for(let i=-1;i<=1;i++)mesh([boxG(.55,.75,.5),cylG(0,.33,.85,7),sphG(.36)][k],col,i*.57,.4,0,o.g);
+  else if(o.type==='high'){mesh([boxG(1.9,.6,.4),boxG(1.9,.9,.2),boxG(1.9,.4,.6)][k],col,0,1.75,0,o.g);for(const s of[-1,1])mesh(cylG(.07,.07,2),0x334155,s*.95,1,0,o.g);}
+  else{mesh(boxG(1.8,2.6,o.len),col,0,1.3,0,o.g);for(let i=0;i<3;i++)mesh([sphG(.3),torG(.3,.1),rockG(.35)][k],0xffffff,(i-1)*.55,1.6,o.len/2+.05,o.g);}
+  return o;
+});
+
+const sty=w=>w==='rand'?WORLDS[RSLOT].style:w;
+makeRoller=wrap(makeRoller,f=>w=>f(sty(w)));
+makeVillain=wrap(makeVillain,f=>w=>f(sty(w)));
+/* difficulty: rises with time and bosses */
+const lvl=()=>G?Math.min(6,1+Math.floor((G.time||0)/60)+G.bosses):1;
+const GEN=[
+ ()=>{const x=R(6,19),a=R(3,9),b=R(5,40);return['math',`${a}x + ${b} = ${a*x+b} হলে x = ?`,`If ${a}x + ${b} = ${a*x+b}, x = ?`,x]},
+ ()=>{const m=R(3,25),a=R(3,15),t=R(2,8);return['phy',`স্থির ${m} kg বস্তুর ত্বরণ ${a} m/s²। ${t} s পরে ভরবেগ (kg·m/s)?`,`A ${m} kg body starts at rest, a = ${a} m/s². Momentum after ${t} s (kg·m/s)?`,m*a*t]},
+ ()=>{const p=R(3,14),q=R(3,14);return['math',`x² − ${p+q}x + ${p*q} = 0 এর মূল দুটির বর্গের যোগফল?`,`Sum of squares of the roots of x² − ${p+q}x + ${p*q} = 0?`,p*p+q*q]},
+ ()=>{const n=R(2,9);return['che',`${n*18} g পানিতে কতটি হাইড্রোজেন পরমাণু? (×6.022×10²³ এককে)`,`Hydrogen atoms in ${n*18} g of water, in units of 6.022×10²³?`,2*n]},
+ ()=>{const u=R(2,12),a=R(2,8),n=R(4,10);return['phy',`u=${u} m/s, a=${a} m/s²। ${n}-তম সেকেন্ডে অতিক্রান্ত দূরত্ব (m)?`,`u=${u} m/s, a=${a} m/s². Distance in the ${n}th second (m)?`,u+a*(2*n-1)/2]},
+ ()=>{const b=R(3,9),e=R(21,60),m=[7,11,13][R(0,2)];let v=1;for(let i=0;i<e;i++)v=v*b%m;return['math',`${b}^${e} কে ${m} দিয়ে ভাগ করলে ভাগশেষ?`,`Remainder when ${b}^${e} is divided by ${m}?`,v]}
+];
+pickQuestion=wrap(pickQuestion,f=>()=>{
+  const l=lvl();if(l===1&&Math.random()<.7)return f();
+  const i=Math.max(0,l-1-(Math.random()<.25?1:0)),[sub,bn,en,v]=GEN[i](),set=new Set([v]);
+  while(set.size<4)set.add(Math.max(0,v+R(-9,9)));
+  const o=[...set].map(String);
+  return{sub,bn:'['+'★'.repeat(i+1)+'] '+bn,en,obn:o,oen:o,a:0,xbn:'সঠিক উত্তর: '+v,xen:'Answer: '+v};
+});
+
+/* bosses: own HP and special attacks */
+const BHP=[600,900,1200,1600,2000];
+const SPECIAL=[['পাতার ঝড়','Paper storm',['lane','lane','lane']],['ভূমিকম্প','Earthquake',['wave','wave','lane']],['অ্যাসিড বৃষ্টি','Acid rain',['double','double','double']],['লেজার তাণ্ডব','Laser fury',['beam','wave','beam']],['উল্কা আক্রমণ','Meteor strike',['double','wave','beam','double']]];
+startBoss=wrap(startBoss,f=>()=>{f();const B=G.boss;B.max=B.hp=Math.round(BHP[B.id]*(1+G.bosses*.2));B.hearts=100;B.queue=[];B.sp=7;B.qd=0;bossHud();});
+bossHud=()=>{const B=G&&G.boss;$('boss').hidden=!B;if(!B)return;$('bossName').textContent=L(B.b.bn,B.b.en)+' '+Math.max(0,Math.ceil(B.hp))+'/'+(B.max||B.hp);$('bossHp').style.width=Math.max(0,B.hp/(B.max||B.hp)*100)+'%';$('hearts').textContent=' · ❤ '+Math.max(0,B.hearts)+'/100';};
+function damage(n){const B=G.boss;if(!B||B.dying>0)return;B.hp-=n;B.shake=.6;toast('-'+n,'-'+n);if(B.hp<=0){B.hp=0;B.dying=1.8;B.queue=[];clearThreats();}bossHud();}
+bossAnswered=ok=>{const B=G.boss;if(!B)return;B.t=2.2;if(ok){G.ult=Math.min(100,G.ult+50);SFX.zap();say('sir',B.b.hurt);damage(220+lvl()*20);}else{B.hearts-=30;B.hp=Math.min(B.max,B.hp+80);SFX.hit();flash('#ff3b3b');bossHud();if(B.hearts<=0)caught();}};
+hit=wrap(hit,f=>it=>{const B=G.boss,h=B&&B.hearts;f(it);if(B&&G.boss===B&&B.hearts===h-1){B.hearts=h-15-B.id*5;bossHud();if(B.hearts<=0)caught();}});
+
+const ult=el('button',{type:'button',id:'ultBtn',onclick:()=>useUlt()},'⚡');$('hud').append(ult);
+function useUlt(){if(state!=='run'||!G.boss||G.ult<100)return;G.ult=0;clearThreats();G.boss.queue=[];flash('#67e8f9');SFX.win();damage(400);}
+$('throwBtn').onclick=()=>throwBook();
+addEventListener('keydown',e=>{if(e.key.toLowerCase()==='q')useUlt();});
+
+update=wrap(update,f=>dt=>{
+  G.time+=dt;const row=G.nextRow,gate=G.gate;f(dt);if(!G)return;
+  if(G.gate&&!gate)G.gate.ni=nextW();
+  if(G.nextRow>row+2&&!G.boss)G.nextRow*=1-(lvl()-1)*.07;
+  const B=G.boss;ult.hidden=!B;ult.disabled=G.ult<100;ult.textContent='⚡ '+G.ult+'%';
+  if(!B||B.dying>0||state!=='run')return;
+  if(B.hearts===3){B.hearts=100;bossHud();}
+  for(const it of items.filter(i=>i.kind==='throw'&&i.z<B.g.position.z+1)){removeItem(it);G.ult=Math.min(100,G.ult+15);damage(40);}
+  if(G.ammo<1&&(B.book=(B.book||0)+dt)>5){B.book=0;G.ammo=2;}
+  B.sp-=dt;const s=SPECIAL[B.id];
+  if(B.sp<=0&&!B.queue.length){B.sp=B.hp<B.max*.4?6:10;B.queue=[...s[2]];B.qd=.5;B.t=Math.max(B.t,4);toast('⚠ '+s[0],'⚠ '+s[1]);}
+  if(B.queue.length&&(B.qd-=dt)<=0){B.qd=.95;const old=B.b.attack,n=B.shots;B.b.attack=[B.queue.shift()];bossShoot();B.b.attack=old;B.shots=n;}
+});
+
+/* 2 life lines, anti-switch */
+let lastKind='';
+askQuestion=wrap(askQuestion,f=>(kind,again)=>{
+  if(kind==='revive'&&!again){if(G.life>=2){toast('লাইফ লাইন শেষ!','No life lines left!');return gameOver();}G.life++;toast('লাইফ লাইন '+G.life+'/2','Life line '+G.life+'/2');}
+  lastKind=kind;f(kind);
+});
+addEventListener('blur',()=>{if(state==='quiz'&&document.querySelector('#card .opt:not(:disabled)')){askQuestion(lastKind,true);toast('অন্য অ্যাপে যাওয়ায় প্রশ্ন বদলে গেল','You switched away: new question');}});
+gameOver=wrap(gameOver,f=>()=>{if(G&&G.wi===RSLOT&&!G.done)G.wi=G.orig;f();});
+
+/* full screen lock */
+const root=document.documentElement,canFS=!!(root.requestFullscreen&&document.fullscreenEnabled);
+const lockMsg=el('h2',null,'');
+const lock=el('div',{id:'lock'},lockMsg,btn('⛶ ফুল স্ক্রিন যাও / Go full screen',()=>goFS(),'big'));
+document.body.append(lock);
+const goFS=()=>{if(canFS&&!document.fullscreenElement)root.requestFullscreen().catch(()=>{});};
+function syncLock(){lock.hidden=!canFS||!!document.fullscreenElement;}
+lockMsg.textContent='খেলতে হলে ফুল স্ক্রিন লাগবে / Full screen required';syncLock();
+document.addEventListener('fullscreenchange',()=>{
+  syncLock();if(document.fullscreenElement||!G||G.done||state==='menu'||state==='over')return;
+  if(++G.exits>=2){gameOver();lockMsg.textContent='২ বার বের হয়েছ: তুমি হেরে গেছ! / Exited twice: defeat';}
+  else{pause();lockMsg.textContent='সতর্কতা! আর একবার বের হলে হার / Warning: next exit is defeat';}
+});
+startRun=wrap(startRun,f=>()=>{goFS();f();Object.assign(G,{time:0,life:0,exits:0,ult:0,orig:0});lockMsg.textContent='ফুল স্ক্রিনে ফিরে যাও / Return to full screen';});
+showMenu=wrap(showMenu,f=>()=>{f();const b=$('menu').querySelector('button.big');if(b)b.textContent='⛶ ফুল স্ক্রিনে খেলা শুরু / PLAY';});
+
+/* cheat deterrents */
+for(const ev of['contextmenu','copy','cut','dragstart'])document.addEventListener(ev,e=>e.preventDefault());
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='f12'||((e.ctrlKey||e.metaKey)&&(k==='u'||k==='s'||((e.shiftKey||e.altKey)&&'ijc'.includes(k)))))e.preventDefault();},true);
+
+/* background music */
+let beat=0;
+const TUNE=[262,0,330,392,440,392,330,0,294,0,349,440,523,440,349,0];
+setInterval(()=>{if(!ac||!S.sound||document.hidden||state==='quiz'||state==='pause')return;const fight=G&&G.boss,n=TUNE[beat++%16]*(fight?.75:1);if(n)tone(n,.2,'triangle',.035);if(beat%4===1)tone(fight?65:131,.3,'sine',.07);},210);
+addEventListener('pointerdown',()=>{try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();}catch(e){}});
+
 /* ---------- boot ---------- */
 function boot(){
   buildWorlds();buildHero();resize();
